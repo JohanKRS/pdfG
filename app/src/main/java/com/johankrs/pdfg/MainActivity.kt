@@ -29,6 +29,7 @@ import com.johankrs.pdfg.library.LibraryScreen
 import com.johankrs.pdfg.reader.ReaderScreen
 import com.johankrs.pdfg.reader.ReaderViewModel
 import com.johankrs.pdfg.settings.SettingsScreen
+import com.johankrs.pdfg.ui.AppIconSection
 import com.johankrs.pdfg.ui.PdfgTheme
 
 class MainActivity : ComponentActivity() {
@@ -90,7 +91,7 @@ private fun AppRoot(externalUri: String?, onExternalConsumed: () -> Unit) {
             LibraryScreen(onOpen = { openUri = it }, onOpenSettings = { showSettings = true })
         }
         // Configurações abrem POR CIMA do leitor: o documento continua aberto por baixo.
-        if (showSettings) SettingsScreen(onBack = { showSettings = false })
+        if (showSettings) SettingsScreen(onBack = { showSettings = false }, extraSections = { AppIconSection() })
     }
 }
 
