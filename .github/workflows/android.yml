@@ -3,6 +3,14 @@ name: Android
 on:
   push:
     branches: [ "**" ]
+  # Rodar à mão (aba Actions > Android > Run workflow) com todas as capturas de tela.
+  workflow_dispatch:
+    inputs:
+      capturas:
+        description: "Capturas de tela: completo (todas as telas e temas) ou rapido"
+        type: choice
+        options: [ completo, rapido ]
+        default: completo
 
 permissions:
   contents: write
@@ -108,6 +116,10 @@ jobs:
 
       - name: Testes no emulador
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # Normal: roteiro completo só no tablet deitado escuro e o layout das outras telas.
+          # Todas as telas e temas: rodar à mão ou pôr [capturas] na mensagem do commit.
+          CAPTURAS: ${{ (github.event_name == 'workflow_dispatch' && inputs.capturas) || (contains(github.event.head_commit.message, '[capturas]') && 'completo') || 'rapido' }}
         with:
           api-level: 30
           arch: x86_64

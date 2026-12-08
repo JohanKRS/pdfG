@@ -5,10 +5,13 @@ Teste de uso do APK de release (otimizado pelo R8) no emulador, com capturas de 
 1. Gera PDFs de exemplo com conteúdo de estudo da PRF (e anotações) usando PyMuPDF.
 2. Instala o APK e abre os PDFs como uma pessoa faria (intent VIEW), navegando
    pelo leitor, pela busca, pela biblioteca e pelos ajustes.
-3. Tira capturas em tablet deitado, tablet em pé e celular, nos temas escuro e claro.
+3. Tira capturas de tela. Normalmente (CAPTURAS=rapido) o roteiro completo roda só no
+   tablet deitado escuro (o jeito da Gisa usar) e as outras telas só conferem o layout:
+   tablet em pé, celular e tema claro. Com CAPTURAS=completo, tudo em todas as telas e
+   nos dois temas (bem mais demorado; use ao mexer no visual).
 4. Falha (exit 1) se o app fechar com erro em qualquer momento: isso barra a release.
 
-Uso: capturas.py <apk> <pasta-de-saida>
+Uso: CAPTURAS=rapido|completo capturas.py <apk> <pasta-de-saida>
 """
 import os
 import re
@@ -30,6 +33,19 @@ SCREENS = [
     ("tablet-em-pe", (1600, 2560), 320),
     ("celular", (1080, 2400), 420),
 ]
+
+# O que cada tela faz além de abrir o leitor:
+# anotar (ferramentas, seleção, mover), busca, biblioteca, opcoes (segurar um PDF), ajustes.
+TUDO = {"anotar", "busca", "biblioteca", "opcoes", "ajustes"}
+if os.environ.get("CAPTURAS", "rapido") == "completo":
+    PLAN = [("yes", s, TUDO) for s in SCREENS] + [("no", s, {"busca", "biblioteca", "ajustes"}) for s in SCREENS]
+else:
+    PLAN = [
+        ("yes", SCREENS[0], TUDO),
+        ("yes", SCREENS[1], {"biblioteca"}),
+        ("yes", SCREENS[2], set()),
+        ("no", SCREENS[0], {"biblioteca"}),
+    ]
 
 warnings = []
 
@@ -492,11 +508,12 @@ def main():
         back()
 
     bookmarked = False
+    log(f"Roteiro: {os.environ.get('CAPTURAS', 'rapido')} ({len(PLAN)} telas)")
     try:
-        for theme in ["yes", "no"]:
-            sh(f"cmd uimode night {theme}")
-            theme_name = "escuro" if theme == "yes" else "claro"
-            for k, (screen, want, dpi) in enumerate(SCREENS):
+        for theme, (screen, want, dpi), steps in PLAN:
+                k = [s[0] for s in SCREENS].index(screen)
+                sh(f"cmd uimode night {theme}")
+                theme_name = "escuro" if theme == "yes" else "claro"
                 tag = f"{screen}-{theme_name}"
                 set_screen(tag, want, dpi)
 
@@ -509,10 +526,10 @@ def main():
                     time.sleep(1)
                 check_alive(f"{tag}: abrir o PDF")
                 shot(out_dir, f"{tag}-1-leitor")
-                if theme == "yes":
+                if "anotar" in steps:
                     annotate_page(out_dir, tag, k)
 
-                if tap_if(desc("Procurar"), "o botão de busca"):
+                if "busca" in steps and tap_if(desc("Procurar"), "o botão de busca"):
                     time.sleep(1.2)
                     field = find(cls("android.widget.EditText"))
                     if field is not None:
@@ -525,8 +542,9 @@ def main():
                             back()
                     else:
                         warn(f"{tag}: campo de busca não encontrado")
-                check_alive(f"{tag}: buscar")
-                shot(out_dir, f"{tag}-2-busca")
+                if "busca" in steps:
+                    check_alive(f"{tag}: buscar")
+                    shot(out_dir, f"{tag}-2-busca")
 
                 for _ in range(3):
                     if find(label("Abrir PDF")) is not None:
@@ -536,8 +554,9 @@ def main():
                     warn(f"{tag}: não voltou para a biblioteca")
                 time.sleep(3)
                 check_alive(f"{tag}: voltar para a biblioteca")
-                shot(out_dir, f"{tag}-3-biblioteca")
-                if theme == "yes":
+                if "biblioteca" in steps:
+                    shot(out_dir, f"{tag}-3-biblioteca")
+                if "opcoes" in steps:
                     row = find(text("Fiscalização de cargas"))
                     if row is not None:
                         long_press(row)
@@ -549,7 +568,7 @@ def main():
                             back()
                             time.sleep(0.8)
 
-                if tap_if(text("Ajustes"), "a aba Ajustes"):
+                if "ajustes" in steps and tap_if(text("Ajustes"), "a aba Ajustes"):
                     time.sleep(2)
                     check_alive(f"{tag}: abrir os ajustes")
                     shot(out_dir, f"{tag}-4-ajustes")
