@@ -83,17 +83,18 @@ object Pd {
         @Composable get() = LocalPd.current
 }
 
-val Bricolage = FontFamily(
-    Font(R.font.bricolage_medium, FontWeight.Medium),
-    Font(R.font.bricolage_semibold, FontWeight.SemiBold),
-    Font(R.font.bricolage_bold, FontWeight.Bold),
-    Font(R.font.bricolage_extrabold, FontWeight.ExtraBold),
+/** Figtree (escolha da Gisa): gordinha e com traço uniforme, sem junções finas. */
+val AppFont = FontFamily(
+    Font(R.font.figtree_medium, FontWeight.Medium),
+    Font(R.font.figtree_semibold, FontWeight.SemiBold),
+    Font(R.font.figtree_bold, FontWeight.Bold),
+    Font(R.font.figtree_extrabold, FontWeight.ExtraBold),
 )
 
 /** Nada fino: 800 em títulos, rótulos e botões; 600-700 no texto. */
 private fun typography(): Typography {
     fun st(size: Int, weight: FontWeight, line: Int) =
-        TextStyle(fontFamily = Bricolage, fontWeight = weight, fontSize = size.sp, lineHeight = line.sp)
+        TextStyle(fontFamily = AppFont, fontWeight = weight, fontSize = size.sp, lineHeight = line.sp)
     val xb = FontWeight.ExtraBold
     val sb = FontWeight.SemiBold
     return Typography(

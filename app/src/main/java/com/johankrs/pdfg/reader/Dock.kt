@@ -56,7 +56,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.johankrs.pdfg.data.AppStore
-import com.johankrs.pdfg.ui.Bricolage
+import com.johankrs.pdfg.ui.AppFont
 import com.johankrs.pdfg.ui.Pd
 import com.johankrs.pdfg.ui.toColor
 
@@ -269,7 +269,7 @@ private fun DockLetter(
         Text(
             letter,
             color = if (active) c.onPrimary else c.text,
-            fontFamily = Bricolage,
+            fontFamily = AppFont,
             fontWeight = if (bold) FontWeight.ExtraBold else FontWeight.Bold,
             fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
             fontSize = if (height < 36.dp) 16.sp else 18.sp,

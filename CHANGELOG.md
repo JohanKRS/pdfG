@@ -2,6 +2,10 @@
 
 ## [0.5.0] - 2026-12-08
 
+### Fonte nova: Figtree
+- A fonte do app agora é a Figtree, escolhida pela Gisa: continua grossa, mas com o traço
+  uniforme, sem as junções finas ("tornozelos") da Bricolage. O conteúdo dos PDFs não muda.
+
 ### Barra de ferramentas sem rolar
 - Com o tablet deitado, todas as ferramentas da barra da esquerda aparecem de uma vez,
   até o Desfazer e o Refazer. Os botões se ajustam à altura da tela; numa tela muito baixa,
