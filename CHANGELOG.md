@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.1] - 2026-12-08
+
+### Mudanças
+- O app agora se chama **pedefe** (nome na tela inicial do tablet e nas releases).
+- A Release só é publicada depois que os testes automáticos passam num emulador Android:
+  todas as anotações, desfazer/refazer, página em branco, busca, salvar e reabrir,
+  e um PDF de 600 páginas.
+- APK menor (só para tablets ARM, que são praticamente todos).
+- O app apaga sozinho as cópias locais de PDFs que saíram da lista de recentes, liberando espaço.
+- Proteção extra no salvamento: se a cópia local sumir, o app grava a versão completa em vez de só as mudanças.
+
 ## [0.1.0] - 2026-12-08
 
 Primeira versão para teste.

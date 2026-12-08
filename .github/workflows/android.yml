@@ -52,7 +52,7 @@ jobs:
       - name: Renomear APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk "out/pdfG-${VERSION_NAME}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "out/pedefe-${VERSION_NAME}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -130,5 +130,5 @@ jobs:
           ' CHANGELOG.md > notes.md
           PRE=""
           if [ "${GITHUB_REF_NAME}" != "main" ]; then PRE="--prerelease"; fi
-          gh release create "$TAG" "out/pdfG-${VERSION_NAME}.apk" \
-            --target "$GITHUB_SHA" --title "pdfG ${VERSION_NAME}" --notes-file notes.md $PRE
+          gh release create "$TAG" "out/pedefe-${VERSION_NAME}.apk" \
+            --target "$GITHUB_SHA" --title "pedefe ${VERSION_NAME}" --notes-file notes.md $PRE

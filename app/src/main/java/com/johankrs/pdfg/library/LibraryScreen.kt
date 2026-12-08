@@ -66,7 +66,7 @@ fun LibraryScreen(onOpen: (String) -> Unit, onOpenSettings: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("pdfG") },
+                title = { Text("pedefe") },
                 actions = {
                     IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, "Configurações") }
                 },
