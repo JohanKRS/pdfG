@@ -18,6 +18,7 @@ import androidx.lifecycle.viewModelScope
 import com.johankrs.pdfg.PdfgApp
 import com.johankrs.pdfg.data.AppStore
 import com.johankrs.pdfg.data.DocFiles
+import com.johankrs.pdfg.pdf.ArrowStyle
 import com.johankrs.pdfg.pdf.MarkupKind
 import com.johankrs.pdfg.pdf.PageGeom
 import com.johankrs.pdfg.pdf.PdfEngine
@@ -25,6 +26,7 @@ import com.johankrs.pdfg.pdf.PtF
 import com.johankrs.pdfg.pdf.QuadF
 import com.johankrs.pdfg.pdf.RectF
 import com.johankrs.pdfg.pdf.ShapeKind
+import com.johankrs.pdfg.pdf.ShapeStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -51,11 +53,33 @@ enum class Tool(val label: String) {
     TEXT("Texto"),
     RECT("Quadrado"),
     CIRCLE("Círculo"),
-    ARROW("Seta");
+    ARROW("Seta"),
+    NUMBER("Números");
 
     val usesHighlightPalette get() = this == HIGHLIGHT
-    val isDrag get() = this != SELECT && this != TEXT
+    val isDrag get() = this != SELECT && this != TEXT && this != NUMBER
     val hasWidth get() = this == PEN || this == RECT || this == CIRCLE || this == ARROW
+    /** Segurar o ícone no dock abre as variações desta ferramenta. */
+    val hasOptions get() = hasWidth || this == NUMBER || this == UNDERLINE
+}
+
+/** Espessuras oferecidas (pontos do PDF). */
+val STROKE_WIDTHS = listOf(1f, 2f, 4.5f)
+
+/** Raio do círculo dos números: pequeno, médio, grande (pontos do PDF). */
+val NUMBER_RADII = listOf(8f, 11f, 15f)
+
+/** 1, 2, 3… ou A, B, C… Z, AA, AB… */
+fun sequenceLabel(n: Int, letters: Boolean): String {
+    if (!letters || n < 1) return n.toString()
+    var k = n
+    val sb = StringBuilder()
+    while (k > 0) {
+        val r = (k - 1) % 26
+        sb.append('A' + r)
+        k = (k - 1) / 26
+    }
+    return sb.reverse().toString()
 }
 
 data class Selection(val page: Int, val index: Int, val bounds: RectF)
@@ -93,7 +117,38 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     var tool by mutableStateOf<Tool?>(null)
     var highlightColor by mutableStateOf(AppStore.settings.highlightColors.firstOrNull() ?: 0xFFFFEB3B)
     var penColor by mutableStateOf(AppStore.settings.penColors.firstOrNull() ?: 0xFF212121)
-    var strokeWidth by mutableStateOf(2f)
+    /** Espessura de cada ferramenta (escolhida segurando o ícone). */
+    private val widths = mutableStateMapOf<Tool, Float>().apply {
+        AppStore.settings.toolWidths.forEach { (k, v) -> runCatching { put(Tool.valueOf(k), v) } }
+    }
+    fun widthOf(t: Tool): Float = widths[t] ?: 2f
+    fun setWidth(t: Tool, w: Float) {
+        widths[t] = w
+        AppStore.updateSettings { s -> s.copy(toolWidths = s.toolWidths + (t.name to w)) }
+    }
+    /** Espessura da ferramenta atual (para a pré-visualização). */
+    val strokeWidth: Float get() = widthOf(tool ?: Tool.PEN)
+
+    var arrowStyle by mutableStateOf(enumOr(AppStore.settings.arrowStyle, ArrowStyle.OPEN))
+        private set
+    fun chooseArrowStyle(v: ArrowStyle) { arrowStyle = v; AppStore.updateSettings { it.copy(arrowStyle = v.name) } }
+    var shapeStyle by mutableStateOf(enumOr(AppStore.settings.shapeStyle, ShapeStyle.OUTLINE))
+        private set
+    fun chooseShapeStyle(v: ShapeStyle) { shapeStyle = v; AppStore.updateSettings { it.copy(shapeStyle = v.name) } }
+    var underlineWavy by mutableStateOf(AppStore.settings.underlineWavy)
+        private set
+    fun chooseUnderlineWavy(v: Boolean) { underlineWavy = v; AppStore.updateSettings { it.copy(underlineWavy = v) } }
+
+    // Números em sequência
+    var numberSize by mutableIntStateOf(AppStore.settings.numberSize.coerceIn(0, NUMBER_RADII.lastIndex))
+        private set
+    fun chooseNumberSize(v: Int) { numberSize = v; AppStore.updateSettings { it.copy(numberSize = v) } }
+    var numberLetters by mutableStateOf(AppStore.settings.numberLetters)
+        private set
+    fun chooseNumberLetters(v: Boolean) { numberLetters = v; AppStore.updateSettings { it.copy(numberLetters = v) } }
+    /** Próximo número a colocar (continua a contagem da página ao escolher a ferramenta). */
+    var nextNumber by mutableIntStateOf(1)
+    private var lastNumberPage = -1
     /** Negrito/itálico padrão da próxima caixa de texto (botões N e I do dock). */
     var textBold by mutableStateOf(false)
     var textItalic by mutableStateOf(false)
@@ -321,7 +376,33 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun selectTool(t: Tool?) {
         tool = if (tool == t) null else t
         if (tool != Tool.SELECT) selection = null
+        if (tool == Tool.NUMBER) continueNumbering(lastVisiblePage)
     }
+
+    /** Toque no botão do dock. Na primeira vez numa ferramenta com variações, ensina a segurar. */
+    fun tapTool(t: Tool) {
+        selectTool(t)
+        if (tool == t && t.hasOptions && !AppStore.settings.toolOptionsHintShown) {
+            AppStore.updateSettings { it.copy(toolOptionsHintShown = true) }
+            messages.trySend("Dica: segure o botão para ver as variações (tipo de seta, espessura…).")
+        }
+    }
+
+    /** Escolhe a ferramenta (sem alternar), usado ao segurar o ícone para ver as variações. */
+    fun pickTool(t: Tool) {
+        if (tool != t) selectTool(t)
+    }
+
+    /** O próximo número continua do maior já colocado na página. */
+    private fun continueNumbering(page: Int) {
+        val e = engine ?: return
+        viewModelScope.launch {
+            val max = runCatching { e.maxNumber(page) }.getOrDefault(0)
+            nextNumber = max + 1
+        }
+    }
+
+    fun restartNumbering() { nextNumber = 1 }
 
     fun cycleColor() {
         val s = AppStore.settings
@@ -350,7 +431,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         previewQuads.clear()
     }
 
-    fun commitMarkup(page: Int, kind: MarkupKind, a: PtF, b: PtF) {
+    fun commitMarkup(page: Int, markup: MarkupKind, a: PtF, b: PtF) {
+        val kind = if (markup == MarkupKind.UNDERLINE && underlineWavy) MarkupKind.SQUIGGLY else markup
         val color = if (kind == MarkupKind.HIGHLIGHT) highlightColor else penColor
         previewJob?.cancel()
         edit(page, "marcar o texto") { e ->
@@ -367,14 +449,26 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun commitInk(page: Int, stroke: List<PtF>) {
-        val color = penColor; val w = strokeWidth
+        val color = penColor; val w = widthOf(Tool.PEN)
         edit(page, "desenhar") { it.addInk(page, stroke, color, w) }
     }
 
     fun commitShape(page: Int, kind: ShapeKind, a: PtF, b: PtF) {
         if (kotlin.math.abs(a.x - b.x) < 3f && kotlin.math.abs(a.y - b.y) < 3f) return
-        val color = penColor; val w = strokeWidth
-        edit(page, "inserir a forma") { it.addShape(page, kind, a, b, color, w) }
+        val color = penColor
+        val w = widthOf(when (kind) { ShapeKind.RECT -> Tool.RECT; ShapeKind.CIRCLE -> Tool.CIRCLE; ShapeKind.ARROW -> Tool.ARROW })
+        val arrow = arrowStyle; val style = shapeStyle
+        edit(page, "inserir a forma") { it.addShape(page, kind, a, b, color, w, arrow, style) }
+    }
+
+    fun commitNumber(page: Int, center: PtF) {
+        val n = nextNumber.coerceAtLeast(1)
+        val label = sequenceLabel(n, numberLetters)
+        val color = penColor
+        val r = NUMBER_RADII[numberSize.coerceIn(0, NUMBER_RADII.lastIndex)]
+        nextNumber = n + 1
+        lastNumberPage = page
+        edit(page, "inserir o número") { it.addNumber(page, center, n, label, color, r) }
     }
 
     fun addText(page: Int, rect: RectF, text: String, size: Float, color: Long, bold: Boolean, italic: Boolean) {
@@ -429,6 +523,10 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 if (isUndo) e.undo() else e.redo()
                 dirty = true
                 afterStructuralChange()
+                // Desfez um número: a contagem volta junto.
+                if (tool == Tool.NUMBER && lastNumberPage >= 0) {
+                    nextNumber = runCatching { e.maxNumber(lastNumberPage) }.getOrDefault(0) + 1
+                }
             } catch (t: Throwable) {
                 Log.e(tag, "undo/redo", t)
                 messages.trySend("Não foi possível ${if (isUndo) "desfazer" else "refazer"}.")
@@ -616,3 +714,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         super.onCleared()
     }
 }
+
+private inline fun <reified E : Enum<E>> enumOr(name: String, default: E): E =
+    runCatching { enumValueOf<E>(name) }.getOrDefault(default)

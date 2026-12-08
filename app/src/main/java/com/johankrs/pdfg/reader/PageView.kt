@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -46,11 +47,8 @@ import com.johankrs.pdfg.ui.Pd
 import com.johankrs.pdfg.ui.PdButton
 import com.johankrs.pdfg.ui.PdButtonStyle
 import com.johankrs.pdfg.ui.toColor
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
  * Uma página: imagem renderizada pelo MuPDF + uma camada por cima para
@@ -93,6 +91,20 @@ fun PageView(
         }
         Tool.TEXT -> Modifier.pointerInput(tool, scale, geom) {
             detectTapGestures { o -> onTextRequest(index, toPage(o)) }
+        }
+        // Números em sequência: cada toque coloca o próximo número.
+        Tool.NUMBER -> Modifier.pointerInput(tool, scale, geom, stylusOnly) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                if (stylusOnly && down.type != PointerType.Stylus) return@awaitEachGesture
+                val start = down.position
+                val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                val moved = hypot(up.position.x - start.x, up.position.y - start.y)
+                if (moved < viewConfiguration.touchSlop) {
+                    up.consume()
+                    vm.commitNumber(index, toPage(start))
+                }
+            }
         }
         else -> Modifier.pointerInput(tool, scale, geom, stylusOnly) {
             awaitEachGesture {
@@ -175,11 +187,15 @@ fun PageView(
                         }
                         drawPath(path, color, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     }
-                    Tool.RECT -> drawRect(color, topLeft = Offset(minOf(s.x, e.x), minOf(s.y, e.y)),
-                        size = Size(kotlin.math.abs(e.x - s.x), kotlin.math.abs(e.y - s.y)), style = Stroke(stroke))
-                    Tool.CIRCLE -> drawOval(color, topLeft = Offset(minOf(s.x, e.x), minOf(s.y, e.y)),
-                        size = Size(kotlin.math.abs(e.x - s.x), kotlin.math.abs(e.y - s.y)), style = Stroke(stroke))
-                    Tool.ARROW -> drawArrow(s, e, color, stroke)
+                    Tool.RECT, Tool.CIRCLE -> drawShapeStyle(
+                        tool == Tool.CIRCLE, vm.shapeStyle, Offset(minOf(s.x, e.x), minOf(s.y, e.y)),
+                        Size(kotlin.math.abs(e.x - s.x), kotlin.math.abs(e.y - s.y)), color, stroke,
+                    )
+                    Tool.ARROW -> drawArrowStyle(
+                        vm.arrowStyle, s, e, color, stroke,
+                        head = (stroke * 4.5f).coerceAtLeast(16f),
+                        fatWidth = (6f + vm.strokeWidth * 2f) * scale,
+                    )
                     Tool.HIGHLIGHT, Tool.UNDERLINE, Tool.STRIKE -> if (vm.previewPage != index || vm.previewQuads.isEmpty()) {
                         // Sem texto detectado ainda: mostra o retângulo do arraste.
                         drawRect(color.copy(alpha = 0.2f), topLeft = Offset(minOf(s.x, e.x), minOf(s.y, e.y)),
@@ -226,14 +242,4 @@ private fun DrawScope.drawQuad(q: QuadF, toScreen: (Float, Float) -> Offset, col
         close()
     }
     drawPath(p, color)
-}
-
-private fun DrawScope.drawArrow(s: Offset, e: Offset, color: Color, width: Float) {
-    drawLine(color, s, e, strokeWidth = width, cap = StrokeCap.Round)
-    val ang = atan2(e.y - s.y, e.x - s.x)
-    val len = (width * 4f).coerceAtLeast(18f)
-    for (d in listOf(-0.5f, 0.5f)) {
-        val a = ang + Math.PI.toFloat() + d
-        drawLine(color, e, Offset(e.x + len * cos(a), e.y + len * sin(a)), strokeWidth = width, cap = StrokeCap.Round)
-    }
 }

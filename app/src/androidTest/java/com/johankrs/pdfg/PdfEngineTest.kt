@@ -7,11 +7,13 @@ import com.artifex.mupdf.fitz.Buffer
 import com.artifex.mupdf.fitz.PDFDocument
 import com.artifex.mupdf.fitz.PDFAnnotation
 import com.artifex.mupdf.fitz.Rect
+import com.johankrs.pdfg.pdf.ArrowStyle
 import com.johankrs.pdfg.pdf.MarkupKind
 import com.johankrs.pdfg.pdf.PdfEngine
 import com.johankrs.pdfg.pdf.PtF
 import com.johankrs.pdfg.pdf.RectF
 import com.johankrs.pdfg.pdf.ShapeKind
+import com.johankrs.pdfg.pdf.ShapeStyle
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -125,6 +127,62 @@ class PdfEngineTest {
         assertEquals(0, again.annotations(1).size)
         assertEquals(1, again.annotations(3).size)
         assertTrue(again.search(3, "pagina 3").isNotEmpty())
+        again.close()
+    }
+
+    /** Tipos de seta, formas cheias/tracejadas, sublinhado ondulado e números em sequência. */
+    @Test
+    fun annotationStylesAndNumbers(): Unit = runBlocking {
+        val f = samplePdf("estilos.pdf", 2)
+        val e = PdfEngine.open(f)
+        val blank = e.render(1, 400)
+
+        ArrowStyle.entries.forEachIndexed { k, st ->
+            val y = 120f + k * 40f
+            e.addShape(1, ShapeKind.ARROW, PtF(80f, y), PtF(300f, y + 20f), 0xFF1E88E5, 2f, arrow = st)
+        }
+        ShapeStyle.entries.forEachIndexed { k, st ->
+            val x = 80f + k * 140f
+            e.addShape(1, ShapeKind.RECT, PtF(x, 450f), PtF(x + 100f, 520f), 0xFFE53935, 2f, style = st)
+            e.addShape(1, ShapeKind.CIRCLE, PtF(x, 540f), PtF(x + 100f, 610f), 0xFF43A047, 2f, style = st)
+        }
+        val styled = e.annotations(1)
+        assertEquals(ArrowStyle.entries.size + ShapeStyle.entries.size * 2, styled.size)
+        assertTrue("a seta grossa é um polígono", styled.any { it.type == PDFAnnotation.TYPE_POLYGON })
+        // A seta grossa (3ª) precisa ficar onde foi desenhada: de (80, 200) a (300, 220).
+        val fat = styled.first { it.type == PDFAnnotation.TYPE_POLYGON }.bounds
+        assertTrue("seta grossa fora do lugar: $fat", fat.y0 > 160f && fat.y1 < 260f && fat.x0 > 50f && fat.x1 < 330f)
+        assertNotEquals("as setas deveriam aparecer na página", blank.sameAs(e.render(1, 400)), true)
+
+        e.addMarkup(0, MarkupKind.SQUIGGLY, e.textQuads(0, PtF(70f, 115f), PtF(400f, 125f)), 0xFF1E88E5)
+        assertTrue(e.annotations(0).any { it.type == PDFAnnotation.TYPE_SQUIGGLY })
+
+        // Números: cada um é um círculo + o número, que andam juntos.
+        assertEquals(0, e.maxNumber(0))
+        e.addNumber(0, PtF(100f, 300f), 1, "1", 0xFFE53935, 11f)
+        e.addNumber(0, PtF(150f, 300f), 2, "2", 0xFFFFD60A, 11f)
+        e.addNumber(0, PtF(200f, 300f), 3, "C", 0xFF1E88E5, 15f)
+        assertEquals(3, e.maxNumber(0))
+        val withNumbers = e.annotations(0)
+        assertEquals(1 + 6, withNumbers.size)
+        val bubble = withNumbers.first { it.type == PDFAnnotation.TYPE_CIRCLE }.bounds
+        assertTrue("número fora do lugar: $bubble", bubble.x0 > 80f && bubble.x1 < 120f && bubble.y0 > 280f && bubble.y1 < 320f)
+
+        // Apagar o texto do número leva o círculo junto (e vice-versa).
+        e.deleteAnnotation(0, withNumbers.last { it.type == PDFAnnotation.TYPE_FREE_TEXT }.index)
+        assertEquals(1 + 4, e.annotations(0).size)
+        assertEquals(2, e.maxNumber(0))
+        e.undo()
+        assertEquals(1 + 6, e.annotations(0).size)
+        assertEquals(3, e.maxNumber(0))
+
+        // Sobrevive a salvar e reabrir.
+        e.saveWork()
+        e.close()
+        val again = PdfEngine.open(f)
+        assertEquals(3, again.maxNumber(0))
+        assertEquals(1 + 6, again.annotations(0).size)
+        assertEquals(styled.size, again.annotations(1).size)
         again.close()
     }
 

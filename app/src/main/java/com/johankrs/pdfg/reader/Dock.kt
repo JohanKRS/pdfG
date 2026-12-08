@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.CropSquare
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
+import androidx.compose.material.icons.filled.LooksOne
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.NorthEast
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
@@ -70,6 +71,7 @@ fun Tool.icon(): ImageVector = when (this) {
     Tool.RECT -> Icons.Filled.CropSquare
     Tool.CIRCLE -> Icons.Filled.RadioButtonUnchecked
     Tool.ARROW -> Icons.Filled.NorthEast
+    Tool.NUMBER -> Icons.Filled.LooksOne
 }
 
 /**
@@ -164,8 +166,8 @@ private fun ToolsTop(vm: ReaderViewModel, horizontal: Boolean, btn: Dp) {
         horizontal = horizontal,
     )
     DockDivider(horizontal)
-    DockTool(vm, Tool.PEN, btn)
-    DockTool(vm, Tool.UNDERLINE, btn)
+    OptionTool(vm, Tool.PEN, btn, horizontal)
+    OptionTool(vm, Tool.UNDERLINE, btn, horizontal)
     DockTool(vm, Tool.STRIKE, btn)
     DockDivider(horizontal)
     DockTool(vm, Tool.TEXT, btn)
@@ -178,55 +180,20 @@ private fun ToolsTop(vm: ReaderViewModel, horizontal: Boolean, btn: Dp) {
     }
 }
 
-/** Formas, espessura, apagar, desfazer e refazer. */
+/** Seta, formas, números em sequência, apagar, desfazer e refazer. */
 @Composable
 private fun ToolsBottom(vm: ReaderViewModel, horizontal: Boolean, btn: Dp) {
     val c = Pd.c
-    DockTool(vm, Tool.ARROW, btn)
-    DockTool(vm, Tool.RECT, btn)
-    DockTool(vm, Tool.CIRCLE, btn)
-    StrokeWidthButton(vm, btn)
+    OptionTool(vm, Tool.ARROW, btn, horizontal)
+    OptionTool(vm, Tool.RECT, btn, horizontal)
+    OptionTool(vm, Tool.CIRCLE, btn, horizontal)
+    OptionTool(vm, Tool.NUMBER, btn, horizontal)
     DockDivider(horizontal)
     DockButton(Icons.Outlined.Delete, "Apagar selecionado", active = false, size = btn, enabled = vm.selection != null, tint = c.danger) {
         vm.deleteSelection()
     }
     DockButton(Icons.AutoMirrored.Filled.Undo, "Desfazer", active = false, size = btn, enabled = vm.canUndo) { vm.undo() }
     DockButton(Icons.AutoMirrored.Filled.Redo, "Refazer", active = false, size = btn, enabled = vm.canRedo) { vm.redo() }
-}
-
-private val STROKE_WIDTHS = listOf(1f, 2f, 4.5f)
-
-/** Espessura da caneta e das formas: um botão fixo (a barra não muda de tamanho) que abre as opções. */
-@Composable
-private fun StrokeWidthButton(vm: ReaderViewModel, btn: Dp) {
-    val c = Pd.c
-    val enabled = vm.tool?.hasWidth == true
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Box(
-            Modifier.size(btn).clip(RoundedCornerShape(12.dp))
-                .clickable(enabled = enabled, onClickLabel = "Espessura") { open = true }
-                .alpha(if (enabled) 1f else 0.35f),
-            contentAlignment = Alignment.Center,
-        ) { Box(Modifier.size((4 + vm.strokeWidth * 2.5f).dp).clip(CircleShape).background(c.text)) }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            Text(
-                "Espessura", style = MaterialTheme.typography.labelMedium, color = c.muted,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            )
-            Row(Modifier.padding(horizontal = 8.dp)) {
-                STROKE_WIDTHS.forEach { w ->
-                    val sel = vm.strokeWidth == w
-                    Box(
-                        Modifier.size(44.dp).clip(CircleShape)
-                            .background(if (sel) c.raised else Color.Transparent)
-                            .clickable { vm.strokeWidth = w; open = false },
-                        contentAlignment = Alignment.Center,
-                    ) { Box(Modifier.size((4 + w * 2.5f).dp).clip(CircleShape).background(c.text)) }
-                }
-            }
-        }
-    }
 }
 
 @Composable

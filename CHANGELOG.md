@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.6.0] - 2026-12-08
+
+### Segure o botão para ver as variações
+- Seta, quadrado, círculo, números, caneta e sublinhar têm um triângulo no canto:
+  segure o botão para escolher a variação. Um toque simples usa a última escolhida,
+  e o ícone mostra qual é. As escolhas ficam guardadas para a próxima vez.
+- A espessura saiu do botão separado e foi para dentro dessas variações (fina, média ou
+  grossa), e cada ferramenta lembra a sua: dá para ter caneta fina e seta grossa.
+
+### Setas
+- Sete tipos, como nos editores de captura de tela: seta, seta cheia, seta grossa,
+  seta dupla, ponto e seta, linha e linha tracejada.
+
+### Novo: números em sequência
+- Botão "Números": cada toque na página coloca um círculo com o próximo número
+  (1, 2, 3…). Ao escolher a ferramenta, a contagem continua do maior número da página.
+- Segurando o botão: mudar o próximo número (− e +), recomeçar do 1, tamanho
+  (pequeno, médio, grande) e contagem com letras (A, B, C).
+- O círculo usa a cor da caneta, e o número fica escuro sobre cores claras.
+- Apagar o número apaga o círculo junto. Desfazer volta a contagem.
+
+### Quadrado e círculo
+- Contorno, preenchido (translúcido, dá para ler o que fica embaixo) ou tracejado.
+
+### Sublinhar
+- Reto ou ondulado.
+
 ## [0.5.0] - 2026-12-08
 
 ### Fonte nova: Figtree
