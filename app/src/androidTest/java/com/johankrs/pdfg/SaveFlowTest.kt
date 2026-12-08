@@ -7,6 +7,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.artifex.mupdf.fitz.Buffer
 import com.artifex.mupdf.fitz.PDFDocument
 import com.artifex.mupdf.fitz.Rect
+import com.johankrs.pdfg.backup.Backup
+import com.johankrs.pdfg.data.AppStore
 import com.johankrs.pdfg.pdf.PdfEngine
 import com.johankrs.pdfg.pdf.PtF
 import com.johankrs.pdfg.reader.LoadState
@@ -19,6 +21,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.zip.ZipFile
 
 /**
  * Fluxo real do app: abre um PDF pelo ReaderViewModel, anota, salva no
@@ -76,5 +79,39 @@ class SaveFlowTest {
         assertEquals(3, e.pageGeoms().size)
         assertEquals(1, e.annotations(1).size)
         e.close()
+    }
+
+    @Test
+    fun backupZipContainsEditedPdf() = runBlocking {
+        val dir = app.getExternalFilesDir(null) ?: app.filesDir
+        val original = File(dir, "para-backup.pdf")
+        samplePdf(original, 1)
+        val vm = ReaderViewModel(app)
+        vm.open(Uri.fromFile(original))
+        waitFor("abrir") { vm.state != LoadState.Loading }
+        vm.commitInk(0, listOf(PtF(100f, 100f), PtF(200f, 150f)))
+        waitFor("anotar") { vm.dirty }
+        assertTrue(vm.save(auto = false))
+
+        val zip = File(dir, "pedefe-backup-teste.zip")
+        zip.delete(); zip.createNewFile()
+        AppStore.updateSettings { it.copy(backupFileUri = Uri.fromFile(zip).toString()) }
+        val msg = Backup.performBackup(app, force = true)
+        assertTrue(msg, msg.startsWith("Backup concluído"))
+        // Sem mudanças: não grava de novo
+        assertTrue(Backup.performBackup(app).startsWith("Backup em dia"))
+
+        val manifest = Backup.readManifest(app, Uri.fromFile(zip))
+        val item = manifest.items.first { it.uri == Uri.fromFile(original).toString() }
+        ZipFile(zip).use { z ->
+            val entry = z.getEntry(item.entry)
+            assertEquals(item.size, entry.size)
+            val copy = File(dir, "restaurado.pdf")
+            z.getInputStream(entry).use { input -> copy.outputStream().use { input.copyTo(it) } }
+            val e = PdfEngine.open(copy)
+            assertEquals(1, e.annotations(0).size)
+            e.close()
+        }
+        AppStore.updateSettings { it.copy(backupFileUri = null) }
     }
 }

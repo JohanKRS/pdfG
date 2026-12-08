@@ -2,16 +2,16 @@
 
 ## [0.2.0] - 2026-12-08
 
-### Novo: backup no Google Drive
-- Backup automático a cada 1, 3, 6, 12 ou 24 horas na pasta "pedefe Backups" do seu Drive.
-- Envia só os PDFs que mudaram desde o último backup; o Drive guarda as versões anteriores de cada arquivo.
-- Também guarda bookmarks, recentes, cores e atalhos.
-- Restaurar: escolha os PDFs e a pasta do tablet; os bookmarks voltam junto.
+### Novo: backup automático
+- O backup é um arquivo .zip com os PDFs (e as anotações), bookmarks, recentes, cores e atalhos.
+- Você escolhe onde ele fica pelo seletor do próprio Android, por exemplo numa pasta do Google Drive,
+  e o app lembra e grava sempre ali. Não precisa configurar nada no Google.
+- Automático a cada 1, 3, 6, 12 ou 24 horas, só quando algo mudou. O Google Drive guarda as versões anteriores do arquivo.
 - Botão "Fazer backup agora" e status do último backup nas configurações.
-- Precisa de uma configuração única no Google Cloud (passo a passo em docs/backup-google-drive.md).
+- Restaurar: escolha o arquivo de backup, marque os PDFs e a pasta do tablet; os bookmarks voltam junto.
 
 ### Testes
-- Novo teste automático do fluxo completo de salvamento (abrir, anotar, salvar no arquivo original, reabrir).
+- Novos testes automáticos: salvar no arquivo original e reabrir, e gerar o backup e ler o PDF de dentro dele.
 
 ## [0.1.1] - 2026-12-08
 

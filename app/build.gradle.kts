@@ -71,10 +71,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
 
-    // Backup no Google Drive (autorização oficial do Google)
-    implementation("com.google.android.gms:play-services-auth:21.2.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
-
     // Motor de PDF: renderização, busca de texto e anotações padrão do PDF.
     implementation("com.artifex.mupdf:fitz:1.28.5")
 

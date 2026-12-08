@@ -14,10 +14,11 @@ Leitor e editor de PDF para Android (feito para tablet), simples, moderno e est�
    "instalar apps desconhecidos" para o navegador/gerenciador de arquivos: permita.
 3. Versões novas instalam por cima da anterior (mesma assinatura), sem perder dados.
 
-## Backup no Google Drive
+## Backup
 
-Precisa de uma configuração única no Google Cloud: veja
-[docs/backup-google-drive.md](docs/backup-google-drive.md).
+Configurações → Backup → "Escolher onde salvar o backup". O seletor do Android abre;
+escolha uma pasta (no Google Drive, por exemplo) e confirme o nome `pedefe-backup.zip`.
+O app reescreve esse arquivo a cada backup; o Drive guarda as versões anteriores.
 
 ## Compilar
 

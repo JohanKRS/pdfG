@@ -85,7 +85,9 @@ data class Settings(
     val shortcuts: Map<String, Shortcut> = defaultShortcuts(),
     val backupEnabled: Boolean = false,
     val backupHours: Int = 12,
-    val backupAccount: String? = null,
+    /** Arquivo de backup escolhido no seletor do Android (pode estar no Google Drive). */
+    val backupFileUri: String? = null,
+    val backupFileName: String = "",
     val lastBackupAt: Long = 0,
     val lastBackupStatus: String = "",
 )

@@ -1,15 +1,15 @@
 package com.johankrs.pdfg.backup
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.work.BackoffPolicy
-import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -18,32 +18,61 @@ import com.johankrs.pdfg.data.AppData
 import com.johankrs.pdfg.data.AppStore
 import com.johankrs.pdfg.data.DocFiles
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
+import kotlinx.serialization.Serializable
+import java.io.File
 import java.io.FileInputStream
+import java.io.FileNotFoundException
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
+/** Um PDF dentro do arquivo de backup. */
+@Serializable
+data class BackupItem(val entry: String, val name: String, val uri: String, val size: Long)
+
+@Serializable
+data class BackupManifest(val version: Int = 1, val createdAt: Long, val items: List<BackupItem>)
+
+/**
+ * Backup num único arquivo .zip escolhido pelo seletor do Android (pode ficar
+ * no Google Drive, no tablet, no cartão SD ou em outro app de nuvem). O app
+ * lembra do arquivo e o reescreve a cada backup; o Google Drive guarda as
+ * versões anteriores do arquivo sozinho.
+ *
+ * Dentro do zip: manifest.json (primeiro), os PDFs (com as anotações) e
+ * pedefe-dados.json (bookmarks, recentes, cores e atalhos).
+ */
 object Backup {
     private const val TAG = "Backup"
-    const val FOLDER = "pedefe Backups"
-    const val DATA_NAME = "pedefe-dados.json"
-    private const val PROP_KEY = "pdfgKey"
-    private const val PROP_URI = "pdfgUri"
-    private const val DATA_KEY = "pdfg-data"
-    private const val PERIODIC = "pdfg-backup-periodic"
-    private const val NOW = "pdfg-backup-now"
+    const val DEFAULT_NAME = "pedefe-backup.zip"
+    const val DRIVE_AUTHORITY = "com.google.android.apps.docs.storage"
+    private const val MANIFEST = "manifest.json"
+    private const val DATA = "pedefe-dados.json"
+    private const val PERIODIC = "pedefe-backup-periodic"
+    private const val NOW = "pedefe-backup-now"
+    private const val PREFS = "backup_state"
+    private const val KEY_PRINT = "fingerprint"
 
-    private val networkOk = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+    private val running = Mutex()
+
+    // ---------------- Agenda ----------------
 
     /** Agenda (ou cancela) o backup periódico conforme as configurações. */
     fun schedule(ctx: Context) {
         val s = AppStore.settings
         val wm = WorkManager.getInstance(ctx)
-        if (s.backupEnabled && s.backupAccount != null) {
+        if (s.backupEnabled && s.backupFileUri != null) {
             val req = PeriodicWorkRequestBuilder<BackupWorker>(s.backupHours.coerceIn(1, 168).toLong(), TimeUnit.HOURS)
-                .setConstraints(networkOk)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                 .build()
             wm.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, req)
@@ -53,126 +82,245 @@ object Backup {
     }
 
     fun runNow(ctx: Context) {
-        val req = OneTimeWorkRequestBuilder<BackupWorker>().setConstraints(networkOk).build()
-        WorkManager.getInstance(ctx).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, req)
+        AppStore.updateSettings { it.copy(lastBackupStatus = "Backup em andamento…") }
+        WorkManager.getInstance(ctx).enqueueUniqueWork(
+            NOW, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<BackupWorker>().build(),
+        )
     }
 
-    private fun setStatus(msg: String, success: Boolean) = AppStore.updateSettings {
-        if (success) it.copy(lastBackupAt = System.currentTimeMillis(), lastBackupStatus = msg)
-        else it.copy(lastBackupStatus = msg)
-    }
+    // ---------------- Lugar do backup ----------------
 
-    private suspend fun client(ctx: Context): DriveClient {
-        val token = DriveAuth.tokenSilently(ctx, AppStore.settings.backupAccount)
-            ?: throw ReconnectNeeded()
-        return DriveClient(token)
-    }
-
-    /**
-     * Envia ao Drive cada documento que mudou desde o último backup, mais os
-     * dados do app (bookmarks, recentes e configurações). Cada documento é um
-     * arquivo único no Drive, atualizado no lugar: o Drive guarda as versões
-     * anteriores no histórico de versões do arquivo.
-     */
-    suspend fun performBackup(ctx: Context): String = withContext(Dispatchers.IO) {
-        val drive = client(ctx)
-        val folder = drive.findOrCreateFolder(FOLDER)
-        val existing = drive.listIn(folder)
-        val prefs = ctx.getSharedPreferences("backup_state", Context.MODE_PRIVATE)
-        var sent = 0
-        for (r in AppStore.data.value.recents) {
-            val f = DocFiles.workFile(ctx, r.uri)
-            if (!f.exists()) continue
-            val key = DocFiles.key(r.uri)
-            // Abre o arquivo e mede o tamanho com a trava: nunca no meio de uma gravação.
-            val (stream, length) = DocFiles.lock(r.uri).withLock {
-                if (!f.exists()) return@withLock null
-                FileInputStream(f) to f.length()
-            } ?: continue
-            stream.use { input ->
-                val sig = "$length|${f.lastModified()}"
-                if (prefs.getString(key, null) == sig && existing.any { it.props[PROP_KEY] == key }) return@use
-                val id = existing.firstOrNull { it.props[PROP_KEY] == key }?.id
-                drive.uploadFile(folder, r.name, "application/pdf", mapOf(PROP_KEY to key, PROP_URI to r.uri), length, input, id)
-                prefs.edit().putString(key, sig).apply()
-                sent++
-            }
+    /** Guarda o arquivo criado pelo seletor como destino dos backups. Falso se o Android não deixar gravar depois. */
+    fun chooseFile(ctx: Context, uri: Uri): Boolean {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val ok = runCatching { ctx.contentResolver.takePersistableUriPermission(uri, flags) }.isSuccess
+        if (!ok) return false
+        val old = AppStore.settings.backupFileUri
+        if (old != null && old != uri.toString()) {
+            runCatching { ctx.contentResolver.releasePersistableUriPermission(Uri.parse(old), flags) }
         }
-        val json = AppStore.exportJson().toByteArray()
-        val dataId = existing.firstOrNull { it.props[PROP_KEY] == DATA_KEY }?.id
-        drive.uploadFile(folder, DATA_NAME, "application/json", mapOf(PROP_KEY to DATA_KEY), json.size.toLong(),
-            ByteArrayInputStream(json), dataId)
-        if (sent == 0) "Backup concluído (nada mudou nos PDFs)." else "Backup concluído: $sent PDF(s) enviados."
+        AppStore.updateSettings {
+            it.copy(backupFileUri = uri.toString(), backupFileName = describe(ctx, uri), backupEnabled = true)
+        }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_PRINT).apply()
+        schedule(ctx)
+        return true
     }
 
-    suspend fun listBackups(ctx: Context): List<DriveFile> = withContext(Dispatchers.IO) {
-        val drive = client(ctx)
-        val folder = drive.findOrCreateFolder(FOLDER)
-        drive.listIn(folder).filter { it.props[PROP_KEY] != null && it.props[PROP_KEY] != DATA_KEY }
-    }
-
-    /**
-     * Baixa os PDFs escolhidos para a pasta [treeUri] e recoloca os bookmarks
-     * de cada um. Opcionalmente restaura também as configurações.
-     */
-    suspend fun restore(
-        ctx: Context, files: List<DriveFile>, treeUri: Uri, restoreSettings: Boolean,
-        progress: (String) -> Unit,
-    ): Int = withContext(Dispatchers.IO) {
-        val drive = client(ctx)
-        val folder = drive.findOrCreateFolder(FOLDER)
-        val all = drive.listIn(folder)
-        val backupData: AppData? = all.firstOrNull { it.props[PROP_KEY] == DATA_KEY }?.let { d ->
+    fun forgetFile(ctx: Context) {
+        AppStore.settings.backupFileUri?.let { old ->
             runCatching {
-                val buf = ByteArrayOutputStream()
-                drive.download(d.id, buf)
-                AppStore.json.decodeFromString(AppData.serializer(), buf.toString("UTF-8"))
-            }.getOrNull()
-        }
-        val cr = ctx.contentResolver
-        val parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
-        var done = 0
-        for ((i, f) in files.withIndex()) {
-            progress("Baixando ${i + 1} de ${files.size}: ${f.name}")
-            val newUri = DocumentsContract.createDocument(cr, parent, "application/pdf", f.name)
-                ?: throw java.io.IOException("Não foi possível criar ${f.name} na pasta escolhida")
-            cr.openOutputStream(newUri, "w").use { out ->
-                requireNotNull(out) { "Sem acesso de escrita na pasta escolhida" }
-                drive.download(f.id, out)
-            }
-            val oldUri = f.props[PROP_URI]
-            val marks = oldUri?.let { backupData?.bookmarks?.get(it) }.orEmpty()
-            AppStore.touchRecent(newUri.toString(), f.name)
-            if (marks.isNotEmpty()) AppStore.update { d -> d.copy(bookmarks = d.bookmarks + (newUri.toString() to marks)) }
-            done++
-        }
-        if (restoreSettings && backupData != null) {
-            AppStore.updateSettings { cur ->
-                backupData.settings.copy(
-                    // a conta e o estado do backup continuam os deste aparelho
-                    backupEnabled = cur.backupEnabled, backupHours = cur.backupHours,
-                    backupAccount = cur.backupAccount, lastBackupAt = cur.lastBackupAt,
-                    lastBackupStatus = cur.lastBackupStatus,
+                ctx.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(old), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
                 )
             }
         }
-        Log.i(TAG, "Restaurados $done arquivos")
-        done
+        AppStore.updateSettings { it.copy(backupFileUri = null, backupFileName = "", backupEnabled = false) }
+        schedule(ctx)
     }
 
-    class ReconnectNeeded : Exception("Conta Google desconectada. Abra Configurações > Backup e conecte de novo.")
+    /** "pedefe-backup.zip (Google Drive)". */
+    fun describe(ctx: Context, uri: Uri): String {
+        val name = displayName(ctx, uri) ?: DEFAULT_NAME
+        val where = when (uri.authority) {
+            DRIVE_AUTHORITY -> "Google Drive"
+            "com.android.externalstorage.documents" -> "no tablet"
+            "com.android.providers.downloads.documents" -> "Downloads"
+            else -> null
+        }
+        return if (where != null) "$name ($where)" else name
+    }
+
+    private fun displayName(ctx: Context, uri: Uri): String? = runCatching {
+        ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
+
+    // ---------------- Fazer o backup ----------------
+
+    private class Snapshot(val item: BackupItem, val file: File, val length: Long)
+
+    /**
+     * Monta o zip num arquivo temporário do app e só então copia para o destino:
+     * se algo falhar no meio, o backup anterior continua inteiro.
+     * Retorna a mensagem de status.
+     */
+    suspend fun performBackup(ctx: Context, force: Boolean = false): String = running.withLock {
+        withContext(Dispatchers.IO) {
+            val target = AppStore.settings.backupFileUri?.let(Uri::parse)
+                ?: return@withContext "Escolha onde salvar o backup."
+
+            // O que entra: cada documento da lista de recentes que tem cópia local.
+            val docs = AppStore.data.value.recents.mapNotNull { r ->
+                val f = DocFiles.workFile(ctx, r.uri)
+                if (!f.exists()) null
+                else {
+                    val len = DocFiles.lock(r.uri).withLock { f.length() }
+                    Snapshot(BackupItem("pdfs/${DocFiles.key(r.uri)}.pdf", r.name, r.uri, len), f, len)
+                }
+            }
+            val dataJson = AppStore.exportJson()
+            val print = fingerprint(docs, dataJson)
+            val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (!force && prefs.getString(KEY_PRINT, null) == print) {
+                return@withContext "Backup em dia: nada mudou desde o último."
+            }
+
+            val tmp = File(ctx.cacheDir, "backup-tmp.zip")
+            try {
+                FileOutputStream(tmp).use { out -> writeZip(out, docs, dataJson) }
+                val cr = ctx.contentResolver
+                val dest = cr.openOutputStream(target, "wt") ?: throw FileNotFoundException("destino")
+                dest.use { o -> FileInputStream(tmp).use { it.copyTo(o, 1 shl 20) } }
+            } finally {
+                tmp.delete()
+            }
+            prefs.edit().putString(KEY_PRINT, print).apply()
+            val mb = docs.sumOf { it.length } / (1024 * 1024)
+            "Backup concluído: ${docs.size} PDF(s), $mb MB."
+        }
+    }
+
+    private fun fingerprint(docs: List<Snapshot>, dataJson: String): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        docs.forEach { md.update("${it.item.uri}|${it.length}|${it.file.lastModified()}\n".toByteArray()) }
+        md.update(dataJson.toByteArray())
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private suspend fun writeZip(out: OutputStream, docs: List<Snapshot>, dataJson: String) {
+        ZipOutputStream(out.buffered(1 shl 20)).use { zip ->
+            val manifest = BackupManifest(createdAt = System.currentTimeMillis(), items = docs.map { it.item })
+            zip.setLevel(Deflater.DEFAULT_COMPRESSION)
+            zip.putNextEntry(ZipEntry(MANIFEST))
+            zip.write(AppStore.json.encodeToString(BackupManifest.serializer(), manifest).toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry(DATA))
+            zip.write(dataJson.toByteArray())
+            zip.closeEntry()
+            // PDFs já são comprimidos: guardar sem recomprimir é muito mais rápido.
+            zip.setLevel(Deflater.NO_COMPRESSION)
+            for (d in docs) {
+                // Abre com a trava (nunca no meio de uma gravação) e copia exatamente o tamanho medido:
+                // gravações incrementais só acrescentam no fim do arquivo.
+                val input = DocFiles.lock(d.item.uri).withLock { FileInputStream(d.file) }
+                input.use {
+                    zip.putNextEntry(ZipEntry(d.item.entry))
+                    copyExactly(it, zip, d.length)
+                    zip.closeEntry()
+                }
+            }
+        }
+    }
+
+    private fun copyExactly(input: InputStream, out: OutputStream, length: Long) {
+        val buf = ByteArray(1 shl 20)
+        var left = length
+        while (left > 0) {
+            val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+            if (n < 0) throw IOException("Arquivo terminou antes do esperado")
+            out.write(buf, 0, n)
+            left -= n
+        }
+    }
+
+    // ---------------- Restaurar ----------------
+
+    /** Lê a lista de PDFs de um arquivo de backup. */
+    suspend fun readManifest(ctx: Context, zipUri: Uri): BackupManifest = withContext(Dispatchers.IO) {
+        val input = ctx.contentResolver.openInputStream(zipUri) ?: throw FileNotFoundException("backup")
+        ZipInputStream(input.buffered(1 shl 16)).use { zip ->
+            while (true) {
+                val e = zip.nextEntry ?: break
+                if (e.name == MANIFEST) {
+                    return@withContext AppStore.json.decodeFromString(
+                        BackupManifest.serializer(), zip.readBytes().toString(Charsets.UTF_8),
+                    )
+                }
+            }
+        }
+        throw IOException("Este arquivo não é um backup do pedefe.")
+    }
+
+    /**
+     * Extrai os PDFs escolhidos para a pasta [treeUri], recoloca os bookmarks de
+     * cada um e, se pedido, as cores e atalhos. Retorna quantos PDFs voltaram.
+     */
+    suspend fun restore(
+        ctx: Context, zipUri: Uri, chosen: Set<String>, treeUri: Uri, restoreSettings: Boolean,
+        progress: (String) -> Unit,
+    ): Int = withContext(Dispatchers.IO) {
+        val cr = ctx.contentResolver
+        val parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
+        var manifest: BackupManifest? = null
+        var data: AppData? = null
+        val restored = mutableMapOf<String, Pair<Uri, String>>() // uri antigo -> (uri novo, nome)
+        val input = cr.openInputStream(zipUri) ?: throw FileNotFoundException("backup")
+        ZipInputStream(input.buffered(1 shl 16)).use { zip ->
+            while (true) {
+                val e = zip.nextEntry ?: break
+                when {
+                    e.name == MANIFEST -> manifest = AppStore.json.decodeFromString(
+                        BackupManifest.serializer(), zip.readBytes().toString(Charsets.UTF_8),
+                    )
+                    e.name == DATA -> data = runCatching {
+                        AppStore.json.decodeFromString(AppData.serializer(), zip.readBytes().toString(Charsets.UTF_8))
+                    }.getOrNull()
+                    e.name in chosen -> {
+                        val item = manifest?.items?.firstOrNull { it.entry == e.name } ?: continue
+                        progress("Restaurando ${restored.size + 1} de ${chosen.size}: ${item.name}")
+                        val newUri = DocumentsContract.createDocument(cr, parent, "application/pdf", item.name)
+                            ?: throw IOException("Não foi possível criar ${item.name} na pasta escolhida")
+                        try {
+                            (cr.openOutputStream(newUri, "w") ?: throw FileNotFoundException(item.name)).use { zip.copyTo(it, 1 shl 20) }
+                        } catch (t: Throwable) {
+                            runCatching { DocumentsContract.deleteDocument(cr, newUri) }
+                            throw t
+                        }
+                        restored[item.uri] = newUri to item.name
+                    }
+                }
+            }
+        }
+        for ((oldUri, pair) in restored) {
+            val (newUri, name) = pair
+            AppStore.touchRecent(newUri.toString(), name)
+            val marks = data?.bookmarks?.get(oldUri).orEmpty()
+            if (marks.isNotEmpty()) AppStore.update { d -> d.copy(bookmarks = d.bookmarks + (newUri.toString() to marks)) }
+        }
+        val backupSettings = data?.settings
+        if (restoreSettings && backupSettings != null) {
+            AppStore.updateSettings { cur ->
+                backupSettings.copy(
+                    // o destino e o estado do backup continuam os deste aparelho
+                    backupEnabled = cur.backupEnabled, backupHours = cur.backupHours,
+                    backupFileUri = cur.backupFileUri, backupFileName = cur.backupFileName,
+                    lastBackupAt = cur.lastBackupAt, lastBackupStatus = cur.lastBackupStatus,
+                )
+            }
+        }
+        Log.i(TAG, "Restaurados ${restored.size} arquivos")
+        restored.size
+    }
+
+    // ---------------- Worker ----------------
 
     internal suspend fun runFromWorker(ctx: Context, attempt: Int): Boolean {
         return try {
-            setStatus(performBackup(ctx), success = true)
+            val msg = performBackup(ctx)
+            AppStore.updateSettings { it.copy(lastBackupAt = System.currentTimeMillis(), lastBackupStatus = msg) }
             true
-        } catch (e: ReconnectNeeded) {
-            setStatus(e.message ?: "Reconecte a conta Google.", success = false)
-            true // não adianta tentar de novo sozinho
         } catch (t: Throwable) {
             Log.e(TAG, "Falha no backup", t)
-            setStatus("Falha no backup: ${t.message ?: "erro"}" + if (attempt < 3) " (vai tentar de novo)" else "", success = false)
-            attempt >= 3
+            val why = when (t) {
+                is SecurityException, is FileNotFoundException ->
+                    "O app perdeu o acesso ao arquivo de backup. Escolha o arquivo de novo."
+                else -> "Falha no backup: ${t.message ?: "erro"}"
+            }
+            val retry = attempt < 3 && t !is SecurityException && t !is FileNotFoundException
+            AppStore.updateSettings { it.copy(lastBackupStatus = why + if (retry) " (vai tentar de novo)" else "") }
+            !retry
         }
     }
 }

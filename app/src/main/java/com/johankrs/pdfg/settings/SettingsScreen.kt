@@ -150,7 +150,7 @@ fun SettingsScreen(onBack: () -> Unit, extraSections: @Composable () -> Unit = {
                         Text("Restaurar atalhos padrão")
                     }
                 }
-                item { Section("Backup no Google Drive") }
+                item { Section("Backup") }
                 item { BackupSection() }
                 item { extraSections() }
             }

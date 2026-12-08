@@ -1,10 +1,8 @@
 package com.johankrs.pdfg.settings
 
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,103 +34,95 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.google.android.gms.auth.api.identity.AuthorizationResult
-import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.ApiException
 import com.johankrs.pdfg.PdfgApp
 import com.johankrs.pdfg.backup.Backup
-import com.johankrs.pdfg.backup.DriveAuth
-import com.johankrs.pdfg.backup.DriveFile
+import com.johankrs.pdfg.backup.BackupManifest
 import com.johankrs.pdfg.data.AppStore
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
 private sealed interface RestoreStep {
     data object Idle : RestoreStep
     data class Busy(val text: String) : RestoreStep
-    data class Choose(val files: List<DriveFile>) : RestoreStep
+    data class Choose(val zip: Uri, val manifest: BackupManifest) : RestoreStep
     data class Message(val text: String) : RestoreStep
 }
 
+/**
+ * Backup automático num arquivo .zip escolhido pelo seletor do Android
+ * (por exemplo, numa pasta do Google Drive). O app lembra do arquivo e o
+ * reescreve a cada backup.
+ */
 @Composable
 fun BackupSection() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val data by AppStore.data.collectAsState()
     val s = data.settings
-    val connected = s.backupAccount != null
-    var error by remember { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
     var step by remember { mutableStateOf<RestoreStep>(RestoreStep.Idle) }
     val selected = remember { mutableStateListOf<String>() }
     var restoreSettings by remember { mutableStateOf(true) }
-    var chosenFiles by remember { mutableStateOf<List<DriveFile>>(emptyList()) }
+    var pendingZip by remember { mutableStateOf<Uri?>(null) }
 
-    fun onAuthorized(r: AuthorizationResult) {
-        val email = runCatching { r.toGoogleSignInAccount()?.email }.getOrNull().orEmpty()
-        AppStore.updateSettings { it.copy(backupAccount = email, backupEnabled = true) }
-        Backup.schedule(ctx)
-        error = null
+    val pickTarget = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) {
+            problem = if (Backup.chooseFile(ctx, uri)) null
+            else "O Android não deixou o app continuar gravando nesse lugar. Escolha outro."
+        }
     }
 
-    fun explain(t: Throwable): String = when {
-        t is ApiException && t.statusCode == 10 ->
-            "O Google recusou o app (código 10). Confira no Google Cloud o cliente OAuth Android: pacote com.johankrs.pdfg e o SHA-1 do README."
-        t is ApiException -> "Erro do Google (código ${t.statusCode})."
-        else -> t.message ?: "Erro desconhecido."
-    }
-
-    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
-        if (res.resultCode == Activity.RESULT_OK) {
-            runCatching { Identity.getAuthorizationClient(ctx).getAuthorizationResultFromIntent(res.data) }
-                .onSuccess { onAuthorized(it) }
-                .onFailure { error = explain(it) }
-        } else error = "Conexão cancelada."
-    }
-
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree: Uri? ->
-        if (tree == null) { step = RestoreStep.Idle; return@rememberLauncherForActivityResult }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree: Uri? ->
+        val zip = pendingZip
+        if (tree == null || zip == null) { step = RestoreStep.Idle; return@rememberLauncherForActivityResult }
         runCatching {
             ctx.contentResolver.takePersistableUriPermission(
-                tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
             )
         }
-        val files = chosenFiles
+        val chosen = selected.toSet()
         val withSettings = restoreSettings
         step = RestoreStep.Busy("Restaurando…")
         // Escopo do app: a restauração continua mesmo se a tela for fechada.
         PdfgApp.appScope.launch {
             step = try {
-                val n = Backup.restore(ctx.applicationContext, files, tree, withSettings) { msg ->
+                val n = Backup.restore(ctx.applicationContext, zip, chosen, tree, withSettings) { msg ->
                     scope.launch { step = RestoreStep.Busy(msg) }
                 }
                 RestoreStep.Message("$n PDF(s) restaurado(s). Eles aparecem na lista de recentes.")
             } catch (t: Throwable) {
-                RestoreStep.Message("Falha na restauração: ${explain(t)}")
+                RestoreStep.Message("Falha na restauração: ${t.message ?: "erro desconhecido"}")
+            }
+        }
+    }
+
+    val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        step = RestoreStep.Busy("Lendo o backup…")
+        scope.launch {
+            step = try {
+                val m = Backup.readManifest(ctx, uri)
+                selected.clear(); selected.addAll(m.items.map { it.entry })
+                if (m.items.isEmpty()) RestoreStep.Message("Esse backup não tem PDFs.") else RestoreStep.Choose(uri, m)
+            } catch (t: Throwable) {
+                RestoreStep.Message("Não foi possível ler o backup: ${t.message ?: "erro desconhecido"}")
             }
         }
     }
 
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!connected) {
-            Text("Conecte sua conta Google para guardar cópias dos PDFs (com as anotações), bookmarks e configurações no seu Google Drive, na pasta \"${Backup.FOLDER}\".")
-            Button(onClick = {
-                scope.launch {
-                    try {
-                        val r = DriveAuth.authorize(ctx, null)
-                        val pi = r.pendingIntent
-                        if (r.hasResolution() && pi != null) consent.launch(IntentSenderRequest.Builder(pi.intentSender).build())
-                        else onAuthorized(r)
-                    } catch (t: Throwable) {
-                        error = explain(t)
-                    }
-                }
-            }) { Text("Conectar Google Drive") }
+        Text(
+            "Guarda os PDFs (com as anotações), os bookmarks e as configurações num arquivo .zip. " +
+                "Escolha onde ele fica, por exemplo numa pasta do Google Drive: o app lembra e grava sempre ali.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (s.backupFileUri == null) {
+            Button(onClick = { pickTarget.launch(Backup.DEFAULT_NAME) }) { Text("Escolher onde salvar o backup") }
         } else {
-            Text("Conta: ${s.backupAccount?.ifBlank { "conectada" }}", style = MaterialTheme.typography.bodyLarge)
-            SwitchRow("Backup automático", "Envia os PDFs alterados e os dados do app para o Drive.", s.backupEnabled) { v ->
+            Text("Arquivo: ${s.backupFileName.ifBlank { Backup.DEFAULT_NAME }}", style = MaterialTheme.typography.bodyLarge)
+            TextButton(onClick = { pickTarget.launch(Backup.DEFAULT_NAME) }) { Text("Trocar o lugar do backup") }
+            SwitchRow("Backup automático", "Grava o backup sozinho, só quando algo mudou.", s.backupEnabled) { v ->
                 AppStore.updateSettings { it.copy(backupEnabled = v) }
                 Backup.schedule(ctx)
             }
@@ -151,29 +141,15 @@ fun BackupSection() {
             else "Nenhum backup ainda."
             Text(last, style = MaterialTheme.typography.bodyMedium)
             if (s.lastBackupStatus.isNotBlank()) Text(s.lastBackupStatus, style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { Backup.runNow(ctx); AppStore.updateSettings { it.copy(lastBackupStatus = "Backup em andamento…") } }) {
-                    Text("Fazer backup agora")
-                }
-                OutlinedButton(onClick = {
-                    step = RestoreStep.Busy("Buscando backups no Drive…")
-                    scope.launch {
-                        step = try {
-                            val list = withContext(Dispatchers.IO) { Backup.listBackups(ctx) }
-                            selected.clear(); selected.addAll(list.map { it.id })
-                            if (list.isEmpty()) RestoreStep.Message("Nenhum PDF encontrado no backup.") else RestoreStep.Choose(list)
-                        } catch (t: Throwable) {
-                            RestoreStep.Message("Não foi possível ler o backup: ${explain(t)}")
-                        }
-                    }
-                }) { Text("Restaurar…") }
-            }
-            TextButton(onClick = {
-                AppStore.updateSettings { it.copy(backupAccount = null, backupEnabled = false) }
-                Backup.schedule(ctx)
-            }) { Text("Desconectar conta") }
+            Button(onClick = { Backup.runNow(ctx) }) { Text("Fazer backup agora") }
         }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        OutlinedButton(onClick = { pickBackup.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }) {
+            Text("Restaurar de um backup…")
+        }
+        if (s.backupFileUri != null) {
+            TextButton(onClick = { Backup.forgetFile(ctx) }) { Text("Parar de fazer backup") }
+        }
+        problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 
     when (val st = step) {
@@ -192,23 +168,23 @@ fun BackupSection() {
         )
         is RestoreStep.Choose -> AlertDialog(
             onDismissRequest = { step = RestoreStep.Idle },
-            title = { Text("Restaurar do Google Drive") },
+            title = { Text("Restaurar backup") },
             text = {
                 Column {
-                    Text("Escolha os PDFs. Na próxima tela, escolha a pasta do tablet onde eles serão salvos.")
+                    val created = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(st.manifest.createdAt))
+                    Text("Backup de $created. Marque os PDFs; depois escolha a pasta do tablet onde eles vão ficar.")
                     LazyColumn(Modifier.heightIn(max = 360.dp).fillMaxWidth()) {
-                        items(st.files, key = { it.id }) { f ->
+                        items(st.manifest.items, key = { it.entry }) { item ->
                             Row(
                                 Modifier.fillMaxWidth().clickable {
-                                    if (f.id in selected) selected.remove(f.id) else selected.add(f.id)
+                                    if (item.entry in selected) selected.remove(item.entry) else selected.add(item.entry)
                                 },
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Checkbox(checked = f.id in selected, onCheckedChange = null)
+                                Checkbox(checked = item.entry in selected, onCheckedChange = null)
                                 Column {
-                                    Text(f.name)
-                                    Text("${f.size / (1024 * 1024)} MB · ${f.modifiedTime.take(16).replace('T', ' ')}",
-                                        style = MaterialTheme.typography.bodySmall)
+                                    Text(item.name)
+                                    Text("${item.size / (1024 * 1024)} MB", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
@@ -221,9 +197,9 @@ fun BackupSection() {
             },
             confirmButton = {
                 TextButton(enabled = selected.isNotEmpty(), onClick = {
-                    chosenFiles = st.files.filter { it.id in selected }
+                    pendingZip = st.zip
                     step = RestoreStep.Busy("Escolha a pasta de destino…")
-                    folderPicker.launch(null)
+                    pickFolder.launch(null)
                 }) { Text("Escolher pasta") }
             },
             dismissButton = { TextButton(onClick = { step = RestoreStep.Idle }) { Text("Cancelar") } },
