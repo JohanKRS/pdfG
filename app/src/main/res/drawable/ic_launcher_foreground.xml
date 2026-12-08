@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Folha de papel com canto dobrado e um traço de marca-texto. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M36,28 L64,28 L74,38 L74,80 L36,80 Z" />
+    <path android:fillColor="#C5CAE9"
+        android:pathData="M64,28 L64,38 L74,38 Z" />
+    <path android:fillColor="#FFEB3B"
+        android:pathData="M41,50 L69,50 L69,57 L41,57 Z" />
+    <path android:fillColor="#9FA8DA"
+        android:pathData="M41,62 L69,62 L69,64.5 L41,64.5 Z M41,69 L60,69 L60,71.5 L41,71.5 Z M41,42 L60,42 L60,44.5 L41,44.5 Z" />
+</vector>

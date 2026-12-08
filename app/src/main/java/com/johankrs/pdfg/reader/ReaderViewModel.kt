@@ -1,0 +1,541 @@
+package com.johankrs.pdfg.reader
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import android.util.Log
+import android.util.LruCache
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.johankrs.pdfg.PdfgApp
+import com.johankrs.pdfg.data.AppStore
+import com.johankrs.pdfg.pdf.MarkupKind
+import com.johankrs.pdfg.pdf.PageGeom
+import com.johankrs.pdfg.pdf.PdfEngine
+import com.johankrs.pdfg.pdf.PtF
+import com.johankrs.pdfg.pdf.QuadF
+import com.johankrs.pdfg.pdf.RectF
+import com.johankrs.pdfg.pdf.ShapeKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+
+enum class Tool(val label: String) {
+    SELECT("Selecionar"),
+    HIGHLIGHT("Destacar"),
+    UNDERLINE("Sublinhar"),
+    STRIKE("Tachar"),
+    PEN("Caneta"),
+    TEXT("Texto"),
+    RECT("Quadrado"),
+    CIRCLE("Círculo"),
+    ARROW("Seta");
+
+    val usesHighlightPalette get() = this == HIGHLIGHT
+    val isDrag get() = this != SELECT && this != TEXT
+    val hasWidth get() = this == PEN || this == RECT || this == CIRCLE || this == ARROW
+}
+
+data class Selection(val page: Int, val index: Int, val bounds: RectF)
+data class SearchHit(val page: Int, val quads: List<QuadF>)
+
+sealed interface LoadState {
+    data object Loading : LoadState
+    data object Ready : LoadState
+    data class Failed(val message: String) : LoadState
+}
+
+class ReaderViewModel(app: Application) : AndroidViewModel(app) {
+
+    companion object {
+        /** Fechamento (com gravação final) ainda em andamento do documento anterior. */
+        @Volatile private var pendingClose: Job? = null
+    }
+
+    private val tag = "Reader"
+    private var engine: PdfEngine? = null
+    lateinit var uri: Uri
+        private set
+    var title by mutableStateOf("")
+        private set
+    var state by mutableStateOf<LoadState>(LoadState.Loading)
+        private set
+    val pages = mutableStateListOf<PageGeom>()
+
+    /** Versão por página: muda quando a página precisa ser redesenhada. */
+    val pageVersion = mutableStateMapOf<Int, Int>()
+    var globalVersion by mutableIntStateOf(0)
+        private set
+
+    // Ferramentas
+    var tool by mutableStateOf<Tool?>(null)
+    var highlightColor by mutableStateOf(AppStore.settings.highlightColors.firstOrNull() ?: 0xFFFFEB3B)
+    var penColor by mutableStateOf(AppStore.settings.penColors.firstOrNull() ?: 0xFF212121)
+    var strokeWidth by mutableStateOf(2f)
+    var selection by mutableStateOf<Selection?>(null)
+        private set
+
+    // Histórico
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+
+    // Salvamento
+    var dirty by mutableStateOf(false)
+        private set
+    var saving by mutableStateOf(false)
+        private set
+    var lastSavedAt by mutableStateOf(0L)
+        private set
+    var needsSaveAs by mutableStateOf(false)
+        private set
+    private val saveMutex = Mutex()
+
+    // Busca
+    var searchQuery by mutableStateOf("")
+    val searchHits = mutableStateListOf<SearchHit>()
+    var searchIndex by mutableIntStateOf(-1)
+    var searching by mutableStateOf(false)
+        private set
+    private var searchJob: Job? = null
+
+    // Pré-visualização de marcação de texto durante o arraste
+    var previewPage by mutableIntStateOf(-1)
+        private set
+    val previewQuads = mutableStateListOf<QuadF>()
+    private var previewJob: Job? = null
+
+    val messages = Channel<String>(Channel.BUFFERED)
+    val messageFlow = messages.receiveAsFlow()
+    /** Pedido para rolar até uma página (consumido pela tela). */
+    val scrollRequests = Channel<Int>(Channel.CONFLATED)
+
+    private val bitmapCache = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 4).coerceAtMost(256L * 1024 * 1024).toInt()
+    ) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+
+    private var opened = false
+    private var autosaveJob: Job? = null
+
+    fun open(target: Uri) {
+        if (opened) return
+        opened = true
+        uri = target
+        viewModelScope.launch {
+            try {
+                // Se o documento anterior ainda está gravando, espera terminar.
+                pendingClose?.join()
+                val ctx = getApplication<Application>()
+                title = displayName(target)
+                val work = withContext(Dispatchers.IO) { copyToWorkFile(target) }
+                val e = PdfEngine.open(work)
+                engine = e
+                pages.clear(); pages.addAll(e.pageGeoms())
+                AppStore.touchRecent(target.toString(), title)
+                state = LoadState.Ready
+                val last = AppStore.data.value.recents.firstOrNull { it.uri == target.toString() }?.lastPage ?: 0
+                if (last in pages.indices && last > 0) scrollRequests.trySend(last)
+                startAutosave()
+                Log.i(tag, "Aberto: ${pages.size} páginas (${ctx.packageName})")
+            } catch (t: Throwable) {
+                Log.e(tag, "Falha ao abrir", t)
+                state = LoadState.Failed(t.message ?: "Não foi possível abrir o PDF.")
+            }
+        }
+    }
+
+    private fun displayName(u: Uri): String {
+        val cr = getApplication<Application>().contentResolver
+        runCatching {
+            cr.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) return c.getString(0) ?: "documento.pdf"
+            }
+        }
+        return u.lastPathSegment?.substringAfterLast('/') ?: "documento.pdf"
+    }
+
+    private fun docKey(): String {
+        val md = MessageDigest.getInstance("SHA-1").digest(uri.toString().toByteArray())
+        return md.joinToString("") { "%02x".format(it) }.take(16)
+    }
+
+    /** Tamanho + data de modificação do original, para saber se a cópia de trabalho ainda vale. */
+    private fun originalStamp(u: Uri): String? = runCatching {
+        val cr = getApplication<Application>().contentResolver
+        cr.query(u, null, null, null, null)?.use { c ->
+            if (!c.moveToFirst()) return@use null
+            val si = c.getColumnIndex(OpenableColumns.SIZE)
+            val mi = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+            val size = if (si >= 0 && !c.isNull(si)) c.getLong(si) else -1L
+            val mod = if (mi >= 0 && !c.isNull(mi)) c.getLong(mi) else -1L
+            if (size < 0 || mod <= 0) null else "$size|$mod"
+        }
+    }.getOrNull()
+
+    private fun workDir() = File(getApplication<Application>().filesDir, "work").apply { mkdirs() }
+    private fun workFile() = File(workDir(), "${docKey()}.pdf")
+    private fun stampFile() = File(workDir(), "${docKey()}.stamp")
+
+    /**
+     * O MuPDF trabalha sobre uma cópia local do arquivo. Assim, gravar no
+     * original nunca interfere no documento aberto. Para PDFs grandes, a cópia
+     * é reaproveitada quando o original não mudou desde a última vez.
+     */
+    private fun copyToWorkFile(u: Uri): File {
+        val ctx = getApplication<Application>()
+        val f = workFile()
+        val stamp = originalStamp(u)
+        val stampF = stampFile()
+        if (stamp != null && f.exists() && stampF.exists() && runCatching { stampF.readText() }.getOrNull() == stamp) {
+            return f
+        }
+        val tmp = File(workDir(), "${docKey()}.copy")
+        ctx.contentResolver.openInputStream(u).use { input ->
+            requireNotNull(input) { "Não foi possível ler o arquivo." }
+            FileOutputStream(tmp).use { input.copyTo(it, 1 shl 20) }
+        }
+        if (f.exists()) f.delete()
+        if (!tmp.renameTo(f)) throw java.io.IOException("Falha ao preparar o arquivo.")
+        if (stamp != null) stampF.writeText(stamp) else stampF.delete()
+        return f
+    }
+
+    // ---------------- Renderização ----------------
+
+    fun cachedBitmap(page: Int, width: Int, version: Int): Bitmap? = bitmapCache.get("$page/$width/$version")
+
+    suspend fun render(page: Int, width: Int, version: Int): Bitmap? {
+        val key = "$page/$width/$version"
+        bitmapCache.get(key)?.let { return it }
+        val e = engine ?: return null
+        return try {
+            e.render(page, width).also { bitmapCache.put(key, it) }
+        } catch (t: Throwable) {
+            Log.e(tag, "Falha ao renderizar página $page", t)
+            null
+        }
+    }
+
+    fun versionOf(page: Int): Int = globalVersion * 100000 + (pageVersion[page] ?: 0)
+
+    private fun invalidatePage(page: Int) {
+        pageVersion[page] = (pageVersion[page] ?: 0) + 1
+    }
+
+    private suspend fun afterStructuralChange() {
+        val e = engine ?: return
+        bitmapCache.evictAll()
+        val geoms = e.pageGeoms()
+        pages.clear(); pages.addAll(geoms)
+        globalVersion++
+        if (searchQuery.isNotBlank() && searchHits.isNotEmpty()) runSearch(searchQuery, keepIndex = true)
+    }
+
+    // ---------------- Edição ----------------
+
+    private fun edit(page: Int?, what: String, block: suspend (PdfEngine) -> Unit) {
+        val e = engine ?: return
+        viewModelScope.launch {
+            try {
+                block(e)
+                dirty = true
+                if (page != null) invalidatePage(page)
+            } catch (t: Throwable) {
+                Log.e(tag, "Falha: $what", t)
+                messages.trySend("Não foi possível $what.")
+            }
+            refreshHistory()
+        }
+    }
+
+    private suspend fun refreshHistory() {
+        val e = engine ?: return
+        canUndo = runCatching { e.canUndo() }.getOrDefault(false)
+        canRedo = runCatching { e.canRedo() }.getOrDefault(false)
+    }
+
+    fun currentColor(): Long = if (tool?.usesHighlightPalette == true) highlightColor else penColor
+
+    fun selectTool(t: Tool?) {
+        tool = if (tool == t) null else t
+        if (tool != Tool.SELECT) selection = null
+    }
+
+    fun cycleColor() {
+        val s = AppStore.settings
+        if (tool?.usesHighlightPalette == true) {
+            val list = s.highlightColors.ifEmpty { return }
+            highlightColor = list[(list.indexOf(highlightColor) + 1).mod(list.size)]
+        } else {
+            val list = s.penColors.ifEmpty { return }
+            penColor = list[(list.indexOf(penColor) + 1).mod(list.size)]
+        }
+    }
+
+    fun previewMarkup(page: Int, a: PtF, b: PtF) {
+        val e = engine ?: return
+        previewJob?.cancel()
+        previewJob = viewModelScope.launch {
+            val q = runCatching { e.textQuads(page, a, b) }.getOrDefault(emptyList())
+            previewPage = page
+            previewQuads.clear(); previewQuads.addAll(q)
+        }
+    }
+
+    fun clearPreview() {
+        previewJob?.cancel()
+        previewPage = -1
+        previewQuads.clear()
+    }
+
+    fun commitMarkup(page: Int, kind: MarkupKind, a: PtF, b: PtF) {
+        val color = if (kind == MarkupKind.HIGHLIGHT) highlightColor else penColor
+        previewJob?.cancel()
+        edit(page, "marcar o texto") { e ->
+            var quads = e.textQuads(page, a, b)
+            if (quads.isEmpty()) {
+                // Página sem texto (ex.: escaneada): usa o retângulo arrastado.
+                val x0 = minOf(a.x, b.x); val x1 = maxOf(a.x, b.x)
+                val y0 = minOf(a.y, b.y); val y1 = maxOf(a.y, b.y)
+                if (x1 - x0 > 2f && y1 - y0 > 2f) quads = listOf(QuadF.fromRect(x0, y0, x1, y1))
+            }
+            e.addMarkup(page, kind, quads, color)
+        }
+        clearPreview()
+    }
+
+    fun commitInk(page: Int, stroke: List<PtF>) {
+        val color = penColor; val w = strokeWidth
+        edit(page, "desenhar") { it.addInk(page, stroke, color, w) }
+    }
+
+    fun commitShape(page: Int, kind: ShapeKind, a: PtF, b: PtF) {
+        if (kotlin.math.abs(a.x - b.x) < 3f && kotlin.math.abs(a.y - b.y) < 3f) return
+        val color = penColor; val w = strokeWidth
+        edit(page, "inserir a forma") { it.addShape(page, kind, a, b, color, w) }
+    }
+
+    fun addText(page: Int, rect: RectF, text: String, size: Float, color: Long, bold: Boolean, italic: Boolean) {
+        if (text.isBlank()) return
+        edit(page, "inserir o texto") { it.addText(page, rect, text, size, color, bold, italic) }
+    }
+
+    fun selectAt(page: Int, p: PtF, slop: Float) {
+        val e = engine ?: return
+        viewModelScope.launch {
+            val list = runCatching { e.annotations(page) }.getOrDefault(emptyList())
+            val hit = list.filter { it.bounds.contains(p, slop) }.minByOrNull { it.bounds.area }
+            selection = hit?.let { Selection(page, it.index, it.bounds) }
+        }
+    }
+
+    fun clearSelection() { selection = null }
+
+    fun deleteSelection() {
+        val s = selection ?: return
+        selection = null
+        edit(s.page, "apagar") { it.deleteAnnotation(s.page, s.index) }
+    }
+
+    fun insertBlankPage(after: Int) {
+        val e = engine ?: return
+        viewModelScope.launch {
+            try {
+                e.insertBlankPage(after)
+                AppStore.shiftBookmarks(uri.toString(), after + 1)
+                dirty = true
+                afterStructuralChange()
+                scrollRequests.trySend(after + 1)
+                messages.trySend("Página em branco inserida.")
+            } catch (t: Throwable) {
+                Log.e(tag, "insertBlankPage", t)
+                messages.trySend("Não foi possível inserir a página.")
+            }
+            refreshHistory()
+        }
+    }
+
+    fun undo() = history(true)
+    fun redo() = history(false)
+
+    private fun history(isUndo: Boolean) {
+        val e = engine ?: return
+        selection = null
+        viewModelScope.launch {
+            try {
+                if (isUndo) e.undo() else e.redo()
+                dirty = true
+                afterStructuralChange()
+            } catch (t: Throwable) {
+                Log.e(tag, "undo/redo", t)
+                messages.trySend("Não foi possível ${if (isUndo) "desfazer" else "refazer"}.")
+            }
+            refreshHistory()
+        }
+    }
+
+    // ---------------- Busca ----------------
+
+    fun runSearch(query: String, keepIndex: Boolean = false) {
+        val e = engine ?: return
+        searchQuery = query
+        searchJob?.cancel()
+        val oldIndex = searchIndex
+        searchHits.clear(); searchIndex = -1
+        if (query.isBlank()) return
+        searchJob = viewModelScope.launch {
+            searching = true
+            try {
+                for (p in pages.indices) {
+                    if (!isActive) break
+                    val hits = runCatching { e.search(p, query) }.getOrDefault(emptyList())
+                    hits.forEach { searchHits.add(SearchHit(p, it)) }
+                    if (searchIndex == -1 && searchHits.isNotEmpty() && !keepIndex) {
+                        searchIndex = 0
+                        scrollRequests.trySend(searchHits[0].page)
+                    }
+                }
+                if (keepIndex && searchHits.isNotEmpty()) searchIndex = oldIndex.coerceIn(0, searchHits.lastIndex)
+                if (searchHits.isEmpty()) messages.trySend("Nenhum resultado para \"$query\".")
+            } finally {
+                searching = false
+            }
+        }
+    }
+
+    fun nextHit(forward: Boolean) {
+        if (searchHits.isEmpty()) return
+        searchIndex = (searchIndex + if (forward) 1 else -1).mod(searchHits.size)
+        scrollRequests.trySend(searchHits[searchIndex].page)
+    }
+
+    fun clearSearch() {
+        searchJob?.cancel()
+        searchQuery = ""
+        searchHits.clear(); searchIndex = -1
+    }
+
+    // ---------------- Salvamento ----------------
+
+    private fun startAutosave() {
+        autosaveJob?.cancel()
+        autosaveJob = viewModelScope.launch {
+            while (isActive) {
+                val minutes = AppStore.settings.autosaveMinutes.coerceIn(1, 60)
+                delay(minutes * 60_000L)
+                if (AppStore.settings.autosaveEnabled && dirty) save(auto = true)
+            }
+        }
+    }
+
+    fun saveNow() { viewModelScope.launch { save(auto = false) } }
+
+    fun saveIfDirty() { if (dirty) PdfgApp.appScope.launch { save(auto = true) } }
+
+    /**
+     * 1) grava as alterações na cópia local (incremental = rápido em PDFs grandes);
+     * 2) só depois copia essa versão completa para o arquivo original.
+     * Se algo falhar, a cópia local continua íntegra e nada se perde.
+     */
+    suspend fun save(auto: Boolean, target: Uri? = null): Boolean = withContext(NonCancellable) {
+        val e = engine ?: return@withContext false
+        saveMutex.withLock {
+            if (target == null && !dirty && auto) return@withLock true
+            saving = true
+            try {
+                val work = e.saveWork()
+                val dest = target ?: uri
+                withContext(Dispatchers.IO) { writeTo(dest, work) }
+                if (target != null) {
+                    uri = target
+                    title = displayName(target)
+                    AppStore.touchRecent(target.toString(), title)
+                }
+                withContext(Dispatchers.IO) {
+                    // A marca só vale se a cópia de trabalho deste documento é a que foi gravada.
+                    val st = originalStamp(dest)
+                    if (st != null && work.absolutePath == workFile().absolutePath) stampFile().writeText(st)
+                    else stampFile().delete()
+                }
+                dirty = false
+                needsSaveAs = false
+                lastSavedAt = System.currentTimeMillis()
+                if (!auto) messages.trySend("Salvo.")
+                true
+            } catch (t: Throwable) {
+                Log.e(tag, "Falha ao salvar", t)
+                if (t is SecurityException || t is java.io.FileNotFoundException) {
+                    needsSaveAs = true
+                    messages.trySend("Este arquivo não pode ser alterado aqui. Use \"Salvar como\".")
+                } else {
+                    messages.trySend("Falha ao salvar: ${t.message ?: "erro desconhecido"}")
+                }
+                false
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    private fun writeTo(target: Uri, src: File) {
+        val cr = getApplication<Application>().contentResolver
+        val pfd = runCatching { cr.openFileDescriptor(target, "rwt") }.getOrNull()
+            ?: cr.openFileDescriptor(target, "wt")
+            ?: throw java.io.FileNotFoundException("Sem acesso de escrita")
+        pfd.use { d ->
+            FileOutputStream(d.fileDescriptor).use { out ->
+                src.inputStream().use { it.copyTo(out, 1 shl 20) }
+                out.flush()
+                runCatching { out.fd.sync() }
+            }
+        }
+    }
+
+    fun saveAs(target: Uri) { viewModelScope.launch { save(auto = false, target = target) } }
+
+    fun rememberPage(page: Int) {
+        if (opened && state == LoadState.Ready) AppStore.setLastPage(uri.toString(), page)
+    }
+
+    override fun onCleared() {
+        val e = engine
+        engine = null
+        autosaveJob?.cancel()
+        if (e != null) {
+            val wasDirty = dirty
+            pendingClose = PdfgApp.appScope.launch {
+                if (wasDirty) {
+                    // Última garantia: grava ao fechar o documento.
+                    engine = e
+                    runCatching { save(auto = true) }
+                    engine = null
+                }
+                e.close()
+            }
+        }
+        bitmapCache.evictAll()
+        super.onCleared()
+    }
+}
