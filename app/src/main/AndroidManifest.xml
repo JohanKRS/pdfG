@@ -18,6 +18,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="pedefe"
         android:largeHeap="true"
+        android:gwpAsanMode="${gwpAsanMode}"
         android:supportsRtl="true"
         android:theme="@style/Theme.Pdfg">
 

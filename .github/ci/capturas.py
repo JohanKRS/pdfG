@@ -473,8 +473,12 @@ def main():
     log(sh(f"am start -W -n {ACTIVITY}"))
     time.sleep(4)
     check_alive("primeira abertura")
-    md = adb("logcat", "-d", "-b", "main", "-s", "malloc_debug:*")
-    log("malloc debug: " + ("ATIVO" if "enabled" in md or "malloc debug" in md else "não apareceu no logcat") + " | " + md.strip()[-300:])
+    # Verificadores de memória: o malloc debug aparece como biblioteca carregada no processo;
+    # o GWP-ASan vem do manifesto deste APK de teste (gwpAsanMode="always").
+    pid = sh(f"pidof {PKG}").strip()
+    maps = sh(f"cat /proc/{pid}/maps") if pid else ""
+    log("malloc debug: " + ("ATIVO" if "libc_malloc_debug" in maps else "inativo") +
+        " | GWP-ASan: " + ("ATIVO" if "GWP-ASan" in maps or "gwp_asan" in maps else "não visto nos mapas"))
     sh(f"am force-stop {PKG}")
     push_docs(tmp, docs)
 

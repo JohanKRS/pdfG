@@ -471,9 +471,7 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
     }.getOrNull()
 
     private fun putArrowEnds(an: PDFAnnotation, a: PtF, b: PtF, w: Float, style: ArrowStyle) {
-        val arr = doc.newArray()
-        listOf(a.x, a.y, b.x, b.y, w, if (style == ArrowStyle.POINTY) 1f else 0f).forEach { arr.push(doc.newReal(it)) }
-        an.getObject().put(KEY_ARROW, arr)
+        an.getObject().put(KEY_ARROW, realArray(a.x, a.y, b.x, b.y, w, if (style == ArrowStyle.POINTY) 1f else 0f))
     }
 
     /** As anotações que andam juntas com a de índice [index] (o círculo e o número). */
@@ -758,9 +756,17 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
     private fun groupOf(a: PDFAnnotation): String? =
         runCatching { a.getObject().get(KEY_GROUP).let { if (it.isNull) null else it.asString() } }.getOrNull()
 
-    private fun colorArray(color: Long): PDFObject {
+    private fun colorArray(color: Long): PDFObject = realArray(*rgb(color))
+
+    /**
+     * Lista de números do PDF. IMPORTANTE: só com push(Float). O push(PDFObject) do
+     * MuPDF (até a 1.28.x) solta uma referência que não é dele: o número fica com uma
+     * referência a menos, é liberado quando o Java recolhe o objeto e a memória acaba
+     * liberada duas vezes, corrompendo o heap (era o erro nativo que fechava o app).
+     */
+    private fun realArray(vararg values: Float): PDFObject {
         val arr = doc.newArray()
-        rgb(color).forEach { arr.push(doc.newReal(it)) }
+        values.forEach { arr.push(it) }
         return arr
     }
 
@@ -773,10 +779,7 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
         val bs = doc.newDictionary()
         bs.put("W", doc.newReal(width))
         bs.put("S", doc.newName("D"))
-        val dash = doc.newArray()
-        dash.push(doc.newReal(max(3f, width * 3f)))
-        dash.push(doc.newReal(max(2f, width * 2f)))
-        bs.put("D", dash)
+        bs.put("D", realArray(max(3f, width * 3f), max(2f, width * 2f)))
         an.getObject().put("BS", bs)
     }
 

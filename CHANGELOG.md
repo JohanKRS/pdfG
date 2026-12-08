@@ -15,6 +15,17 @@
 - Marcações presas ao texto (marca-texto normal, sublinhado, riscado) seguem só
   podendo ser apagadas: elas acompanham as linhas do texto.
 
+### Correção do app fechando sozinho
+- Achada e corrigida a causa do "erro nativo" que fechava o app de vez em quando,
+  às vezes logo depois de salvar ou com o app em segundo plano. Ao gravar a cor de
+  preenchimento, o tracejado, o número em sequência ou as pontas da seta grossa, uma
+  função do MuPDF (a biblioteca de PDF) ficava com uma referência a menos e a mesma
+  memória acabava liberada duas vezes, estragando a memória do app. O pedefe não usa
+  mais essa função.
+- Novo teste automático de memória: a mesma versão do MuPDF, com um verificador de
+  memória, roda o motor de PDF do app em centenas de edições, desfazer e salvamentos
+  a cada versão. Esse teste reproduziu o erro e confirma a correção.
+
 ### Correções
 - Marca-texto, sublinhado e riscado agora fazem uma faixa contínua em cada linha.
   Em texto justificado (espaços largos entre as palavras) a marca saía "picotada".
@@ -31,7 +42,8 @@
 - Quando o app fecha por um erro nativo (Android 12 ou mais novo), o relatório de erro
   agora traz onde o erro aconteceu (biblioteca e função). Isso ajuda a achar a causa
   dos fechamentos raros logo depois de salvar.
-- Nos testes automáticos, o verificador de memória do Android fica ligado para o app.
+- Nos testes automáticos no emulador, os verificadores de memória do Android
+  (malloc debug e GWP-ASan) ficam ligados para o app.
 
 ### Seleção precisa
 - Para selecionar, é preciso tocar no traço de verdade, e não no retângulo em volta.
