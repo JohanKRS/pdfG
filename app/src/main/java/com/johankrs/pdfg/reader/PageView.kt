@@ -12,9 +12,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +42,9 @@ import com.johankrs.pdfg.pdf.PageGeom
 import com.johankrs.pdfg.pdf.PtF
 import com.johankrs.pdfg.pdf.QuadF
 import com.johankrs.pdfg.pdf.ShapeKind
+import com.johankrs.pdfg.ui.Pd
+import com.johankrs.pdfg.ui.PdButton
+import com.johankrs.pdfg.ui.PdButtonStyle
 import com.johankrs.pdfg.ui.toColor
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -141,10 +141,11 @@ fun PageView(
 
     val wDp = with(density) { widthPx.toDp() }
     val hDp = with(density) { heightPx.toDp() }
-    Box(Modifier.size(wDp, hDp).background(Color.White).then(gesture)) {
+    Box(Modifier.size(wDp, hDp).background(Pd.c.pageSheet).then(gesture)) {
         bmp?.let { Image(it, contentDescription = "Página ${index + 1}", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
 
         val color = vm.currentColor().toColor()
+        val selColor = Pd.c.primary
         val stroke = vm.strokeWidth * scale
         Canvas(Modifier.fillMaxSize()) {
             // Resultados da busca
@@ -193,7 +194,7 @@ fun PageView(
                 val br = toScreen(sel.bounds.x1, sel.bounds.y1)
                 val pad = 6.dp.toPx()
                 drawRect(
-                    Color(0xFF1E88E5), topLeft = Offset(tl.x - pad, tl.y - pad),
+                    selColor, topLeft = Offset(tl.x - pad, tl.y - pad),
                     size = Size(br.x - tl.x + 2 * pad, br.y - tl.y + 2 * pad),
                     style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))),
                 )
@@ -204,13 +205,14 @@ fun PageView(
             val tl = toScreen(sel.bounds.x0, sel.bounds.y0)
             val br = toScreen(sel.bounds.x1, sel.bounds.y1)
             val btnY = (if (tl.y > 56 * density.density) tl.y - 52 * density.density else br.y + 8 * density.density)
-            FilledTonalButton(
+            PdButton(
+                "Apagar",
                 onClick = { vm.deleteSelection() },
+                style = PdButtonStyle.DANGER,
+                leading = Icons.Filled.Delete,
+                height = 42.dp,
                 modifier = Modifier.offset { IntOffset(tl.x.roundToInt().coerceAtLeast(0), btnY.roundToInt()) },
-            ) {
-                Icon(Icons.Filled.Delete, null)
-                Text(" Apagar")
-            }
+            )
         }
     }
 }

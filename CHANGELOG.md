@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.3.0] - 2026-12-08
+
+### Novo visual (layout D3 aprovado)
+- Todas as telas no layout D3, com letra grossa e legível (fonte Bricolage Grotesque).
+- Dois temas: **Escuro** (Contraste, laranja) e **Claro** (Selva, claro com detalhes em verde).
+  Escolha em Ajustes → Tema; o padrão acompanha o tema do tablet.
+- Biblioteca: cartão "Continuar lendo" com miniatura da página e progresso, lista de recentes com
+  número de páginas e porcentagem lida, e aba de Marcadores com os marcadores de todos os PDFs.
+- Leitor: barra do topo compacta para a página ganhar espaço; ferramentas numa barra vertical à
+  esquerda, com as 4 cores fixas em grade logo abaixo do marca-texto e os botões N e I do texto;
+  painel à direita com a busca e os marcadores.
+- Ajustes em cartões: salvar sozinho, tela sempre ligada, tema, desenhar só com a caneta, backup,
+  cores fixas, atalhos (com as teclas desenhadas) e ícone do app.
+
+### Novo
+- Toque no número da página (no topo do leitor) para ir direto a qualquer página.
+- A busca mostra o trecho do texto onde a palavra aparece em cada resultado.
+
+### Estabilidade
+- Ao fechar um PDF, o app termina de salvar e de gerar a miniatura antes de liberar a memória,
+  e qualquer tarefa atrasada é recusada com segurança em vez de derrubar o app.
+
 ## [0.2.0] - 2026-12-08
 
 ### Novo: backup automático

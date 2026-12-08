@@ -22,6 +22,9 @@ object DocFiles {
     fun workDir(ctx: Context) = File(ctx.filesDir, "work").apply { mkdirs() }
     fun workFile(ctx: Context, uri: String) = File(workDir(ctx), "${key(uri)}.pdf")
     fun stampFile(ctx: Context, uri: String) = File(workDir(ctx), "${key(uri)}.stamp")
+    fun thumbDir(ctx: Context) = File(ctx.filesDir, "thumbs").apply { mkdirs() }
+    /** Miniatura da última página lida (para o "Continuar lendo"). */
+    fun thumbFile(ctx: Context, uri: String) = File(thumbDir(ctx), "${key(uri)}.jpg")
 
     /** Trava curta usada para que o backup nunca leia um arquivo no meio de uma gravação. */
     fun lock(uri: String): Mutex = locks.getOrPut(key(uri)) { Mutex() }
@@ -29,9 +32,11 @@ object DocFiles {
     /** Apaga cópias de documentos que saíram da lista de recentes (libera espaço). */
     fun cleanup(ctx: Context, keepUris: Collection<String>) {
         val keep = keepUris.map { key(it) }.toSet()
-        workDir(ctx).listFiles()?.forEach { f ->
-            val k = f.name.substringBefore('.')
-            if (k !in keep) runCatching { f.delete() }
+        for (dir in listOf(workDir(ctx), thumbDir(ctx))) {
+            dir.listFiles()?.forEach { f ->
+                val k = f.name.substringBefore('.')
+                if (k !in keep) runCatching { f.delete() }
+            }
         }
     }
 }

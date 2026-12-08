@@ -12,13 +12,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,53 +36,71 @@ import com.johankrs.pdfg.data.AppStore
 import com.johankrs.pdfg.pdf.PageGeom
 import com.johankrs.pdfg.pdf.PtF
 import com.johankrs.pdfg.pdf.RectF
+import com.johankrs.pdfg.ui.Pd
+import com.johankrs.pdfg.ui.PdButton
+import com.johankrs.pdfg.ui.PdButtonStyle
+import com.johankrs.pdfg.ui.PdChip
+import com.johankrs.pdfg.ui.PdCircleButton
+import com.johankrs.pdfg.ui.pdFieldColors
 
 data class TextStyleChoice(val text: String, val size: Float, val bold: Boolean, val italic: Boolean, val color: Long)
 
 @Composable
-fun TextBlockDialog(initialColor: Long, onDismiss: () -> Unit, onConfirm: (TextStyleChoice) -> Unit) {
+fun TextBlockDialog(
+    initialColor: Long,
+    initialBold: Boolean = false,
+    initialItalic: Boolean = false,
+    onDismiss: () -> Unit,
+    onConfirm: (TextStyleChoice) -> Unit,
+) {
+    val c = Pd.c
     var text by remember { mutableStateOf("") }
     var size by remember { mutableFloatStateOf(12f) }
-    var bold by remember { mutableStateOf(false) }
-    var italic by remember { mutableStateOf(false) }
+    var bold by remember { mutableStateOf(initialBold) }
+    var italic by remember { mutableStateOf(initialItalic) }
     var color by remember { mutableStateOf(initialColor) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Inserir texto") },
+        containerColor = c.surface,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Inserir texto", style = MaterialTheme.typography.titleLarge, color = c.text) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = text, onValueChange = { text = it },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).focusRequester(focus),
                     textStyle = TextStyle(
+                        color = c.text,
                         fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
                         fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
                     ),
-                    placeholder = { Text("Digite o texto…") },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = pdFieldColors(),
+                    placeholder = { Text("Digite o texto…", color = c.muted) },
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconToggleButton(checked = bold, onCheckedChange = { bold = it }) { Icon(Icons.Filled.FormatBold, "Negrito") }
-                    IconToggleButton(checked = italic, onCheckedChange = { italic = it }) { Icon(Icons.Filled.FormatItalic, "Itálico") }
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PdCircleButton(Icons.Filled.FormatBold, "Negrito", { bold = !bold }, active = bold, size = 38.dp)
+                    PdCircleButton(Icons.Filled.FormatItalic, "Itálico", { italic = !italic }, active = italic, size = 38.dp)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(9f, 12f, 16f, 20f, 28f).forEach { s ->
-                            FilterChip(selected = size == s, onClick = { size = s }, label = { Text("${s.toInt()}") })
+                            PdChip("${s.toInt()}", selected = size == s, onClick = { size = s })
                         }
                     }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    AppStore.settings.penColors.forEach { c -> ColorDot(c, selected = c == color) { color = c } }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AppStore.settings.penColors.forEach { pc -> ColorDot(pc, selected = pc == color) { color = pc } }
                 }
             }
         },
         confirmButton = {
-            TextButton(enabled = text.isNotBlank(), onClick = { onConfirm(TextStyleChoice(text, size, bold, italic, color)) }) {
-                Text("Inserir")
-            }
+            PdButton("Inserir", enabled = text.isNotBlank(), onClick = { onConfirm(TextStyleChoice(text, size, bold, italic, color)) })
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        dismissButton = {
+            PdButton("Cancelar", style = PdButtonStyle.RAISED, onClick = onDismiss)
+        },
     )
 }
 

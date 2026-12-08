@@ -94,12 +94,12 @@ object AppIconSwitcher {
 fun AppIconSection(modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     var current by remember { mutableStateOf(AppIconSwitcher.current(ctx)) }
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("Ícone do app", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Column(modifier.fillMaxWidth()) {
+        Text("Ícone do app", style = MaterialTheme.typography.titleLarge, color = Pd.c.text)
         Text(
             "Escolha a cor do ícone na tela inicial. A troca pode levar alguns segundos para aparecer.",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+            style = MaterialTheme.typography.bodyMedium, color = Pd.c.muted,
+            modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AppIcon.entries.forEach { icon ->

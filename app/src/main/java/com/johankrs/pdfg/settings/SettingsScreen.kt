@@ -2,40 +2,41 @@ package com.johankrs.pdfg.settings
 
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedIconButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -45,27 +46,52 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.johankrs.pdfg.data.AppStore
+import com.johankrs.pdfg.data.Settings
 import com.johankrs.pdfg.data.Shortcut
 import com.johankrs.pdfg.data.ShortcutAction
 import com.johankrs.pdfg.data.defaultShortcuts
 import com.johankrs.pdfg.reader.ColorDot
+import com.johankrs.pdfg.ui.AppIconSection
+import com.johankrs.pdfg.ui.KeyCap
 import com.johankrs.pdfg.ui.PRESET_COLORS
+import com.johankrs.pdfg.ui.Pd
+import com.johankrs.pdfg.ui.PdButton
+import com.johankrs.pdfg.ui.PdButtonStyle
+import com.johankrs.pdfg.ui.PdCard
+import com.johankrs.pdfg.ui.PdCardHeader
+import com.johankrs.pdfg.ui.PdChip
+import com.johankrs.pdfg.ui.PdCircleButton
+import com.johankrs.pdfg.ui.PdMuted
+import com.johankrs.pdfg.ui.PdSwitch
 
-fun Shortcut.describe(): String {
+/** Partes do atalho, uma por tecla: ["Ctrl", "Z"]. */
+fun Shortcut.keyParts(): List<String> {
     val parts = mutableListOf<String>()
     if (ctrl) parts += "Ctrl"
     if (alt) parts += "Alt"
     if (shift) parts += "Shift"
-    parts += KeyEvent.keyCodeToString(keyCode).removePrefix("KEYCODE_").replace('_', ' ')
-    return parts.joinToString("+")
+    parts += when (keyCode) {
+        KeyEvent.KEYCODE_FORWARD_DEL -> "Del"
+        KeyEvent.KEYCODE_DEL -> "⌫"
+        KeyEvent.KEYCODE_SPACE -> "Espaço"
+        KeyEvent.KEYCODE_ENTER -> "Enter"
+        KeyEvent.KEYCODE_ESCAPE -> "Esc"
+        KeyEvent.KEYCODE_TAB -> "Tab"
+        else -> KeyEvent.keyCodeToString(keyCode).removePrefix("KEYCODE_").replace('_', ' ')
+    }
+    return parts
 }
+
+fun Shortcut.describe(): String = keyParts().joinToString("+")
 
 private val MODIFIER_KEYS = setOf(
     KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT, KeyEvent.KEYCODE_SHIFT_LEFT,
@@ -73,86 +99,77 @@ private val MODIFIER_KEYS = setOf(
     KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT, KeyEvent.KEYCODE_FUNCTION,
 )
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+/**
+ * Ajustes no layout D3: cartões arredondados. Em tela larga (tablet deitado)
+ * ficam em três colunas, como no mockup; no estreito, uma coluna só.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, extraSections: @Composable () -> Unit = {}) {
+fun SettingsScreen(onBack: () -> Unit) {
     BackHandler(onBack = onBack)
+    val ctx = LocalContext.current
+    val c = Pd.c
     val data by AppStore.data.collectAsState()
     val s = data.settings
     var addColorFor by remember { mutableStateOf<String?>(null) }
     var captureFor by remember { mutableStateOf<ShortcutAction?>(null) }
+    val version = remember {
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty()
+    }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Configurações") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") } },
-            )
-        },
-    ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
-            LazyColumn(Modifier.widthIn(max = 900.dp).fillMaxWidth(), contentPadding = PaddingValues(bottom = 48.dp)) {
-                item { Section("Leitura") }
-                item {
-                    SwitchRow("Tela sempre ligada", "Mantém a tela acesa enquanto um PDF está aberto.", s.keepScreenOn) { v ->
+    // Surface opaca por cima do leitor: bloqueia toques no documento por baixo.
+    Surface(Modifier.fillMaxSize(), color = c.background) {
+        BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
+            val wide = maxWidth >= 840.dp
+            Column(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .widthIn(max = 1200.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = if (wide) 28.dp else 16.dp)
+                    .navigationBarsPadding()
+                    .padding(bottom = 32.dp),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PdCircleButton(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", onClick = onBack, size = 44.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Text("Ajustes", style = MaterialTheme.typography.displaySmall, color = c.text, modifier = Modifier.weight(1f))
+                    if (version.isNotBlank()) {
+                        Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(c.primary))
+                        Spacer(Modifier.width(8.dp))
+                        Text("pedefe $version", style = MaterialTheme.typography.labelLarge, color = c.muted)
+                    }
+                }
+
+                val autosave: @Composable () -> Unit = { AutosaveCard(s) }
+                val screen: @Composable () -> Unit = {
+                    SwitchCard("Tela sempre ligada", "Não apaga enquanto um PDF estiver aberto.", s.keepScreenOn) { v ->
                         AppStore.updateSettings { it.copy(keepScreenOn = v) }
                     }
                 }
-                item {
-                    SwitchRow("Desenhar só com a caneta", "O dedo continua rolando a página; só a caneta (stylus) desenha e marca.", s.stylusOnly) { v ->
+                val stylus: @Composable () -> Unit = {
+                    SwitchCard("Desenhar só com a caneta", "O dedo continua rolando a página; só a caneta desenha e marca.", s.stylusOnly) { v ->
                         AppStore.updateSettings { it.copy(stylusOnly = v) }
                     }
                 }
+                val theme: @Composable () -> Unit = { ThemeCard(s) }
+                val colors: @Composable () -> Unit = { ColorsCard(s) { addColorFor = it } }
+                val backup: @Composable () -> Unit = { PdCard(Modifier.fillMaxWidth()) { BackupSection() } }
+                val shortcuts: @Composable () -> Unit = { ShortcutsCard(s) { captureFor = it } }
+                val icon: @Composable () -> Unit = { PdCard(Modifier.fillMaxWidth()) { AppIconSection() } }
 
-                item { Section("Salvamento") }
-                item {
-                    SwitchRow("Salvar automaticamente", "Grava as alterações no arquivo periodicamente.", s.autosaveEnabled) { v ->
-                        AppStore.updateSettings { it.copy(autosaveEnabled = v) }
+                if (wide) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        CardColumn(Modifier.weight(1f)) { autosave(); screen(); stylus(); theme() }
+                        CardColumn(Modifier.weight(1f)) { backup(); colors() }
+                        CardColumn(Modifier.weight(1f)) { shortcuts(); icon() }
+                    }
+                } else {
+                    CardColumn(Modifier.fillMaxWidth()) {
+                        autosave(); screen(); theme(); backup(); colors(); stylus(); shortcuts(); icon()
                     }
                 }
-                item {
-                    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("A cada", Modifier.padding(end = 4.dp))
-                        listOf(1, 3, 5, 10).forEach { m ->
-                            FilterChip(
-                                selected = s.autosaveMinutes == m, enabled = s.autosaveEnabled,
-                                onClick = { AppStore.updateSettings { it.copy(autosaveMinutes = m) } },
-                                label = { Text("$m min") },
-                            )
-                        }
-                    }
-                }
-
-                item { Section("Cores fixas do destaque") }
-                item { Palette(s.highlightColors, onRemove = { c -> AppStore.updateSettings { it.copy(highlightColors = it.highlightColors - c) } }) { addColorFor = "highlight" } }
-                item { Section("Cores fixas da caneta, texto e formas") }
-                item { Palette(s.penColors, onRemove = { c -> AppStore.updateSettings { it.copy(penColors = it.penColors - c) } }) { addColorFor = "pen" } }
-
-                item { Section("Atalhos de teclado") }
-                item {
-                    Text(
-                        "Toque numa ação para definir a tecla. As setas, Page Up/Down e espaço sempre rolam o documento.",
-                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                ShortcutAction.entries.forEach { a ->
-                    item(key = a.name) {
-                        ListItem(
-                            modifier = Modifier.clickable { captureFor = a },
-                            headlineContent = { Text(a.label) },
-                            trailingContent = { Text(s.shortcuts[a.name]?.describe() ?: "—", style = MaterialTheme.typography.labelLarge) },
-                        )
-                    }
-                }
-                item {
-                    TextButton(onClick = { AppStore.updateSettings { it.copy(shortcuts = defaultShortcuts()) } }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                        Text("Restaurar atalhos padrão")
-                    }
-                }
-                item { Section("Backup") }
-                item { BackupSection() }
-                item { extraSections() }
             }
         }
     }
@@ -160,21 +177,23 @@ fun SettingsScreen(onBack: () -> Unit, extraSections: @Composable () -> Unit = {
     addColorFor?.let { which ->
         AlertDialog(
             onDismissRequest = { addColorFor = null },
-            title = { Text("Escolher cor") },
+            containerColor = c.surface,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Escolher cor", style = MaterialTheme.typography.titleLarge, color = c.text) },
             text = {
-                FlowRow {
-                    PRESET_COLORS.forEach { c ->
-                        ColorDot(c, selected = false, size = 40) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PRESET_COLORS.forEach { col ->
+                        ColorDot(col, selected = false, size = 40) {
                             AppStore.updateSettings {
-                                if (which == "highlight") it.copy(highlightColors = (it.highlightColors + c).distinct())
-                                else it.copy(penColors = (it.penColors + c).distinct())
+                                if (which == "highlight") it.copy(highlightColors = (it.highlightColors + col).distinct())
+                                else it.copy(penColors = (it.penColors + col).distinct())
                             }
                             addColorFor = null
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { addColorFor = null }) { Text("Fechar") } },
+            confirmButton = { PdButton("Fechar", style = PdButtonStyle.RAISED, onClick = { addColorFor = null }) },
         )
     }
 
@@ -182,13 +201,101 @@ fun SettingsScreen(onBack: () -> Unit, extraSections: @Composable () -> Unit = {
 }
 
 @Composable
+private fun CardColumn(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
+}
+
+@Composable
+private fun SwitchCard(title: String, text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    PdCard(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).clickable { onChange(!checked) }) {
+        PdCardHeader(title) { PdSwitch(checked, onChange) }
+        PdMuted(text, Modifier.padding(top = 6.dp))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AutosaveCard(s: Settings) {
+    PdCard(Modifier.fillMaxWidth()) {
+        PdCardHeader("Salvar sozinho") {
+            PdSwitch(s.autosaveEnabled) { v -> AppStore.updateSettings { it.copy(autosaveEnabled = v) } }
+        }
+        PdMuted("Grava suas anotações sem você precisar lembrar.", Modifier.padding(top = 6.dp))
+        Text("A cada", style = MaterialTheme.typography.labelMedium, color = Pd.c.text, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(1, 3, 5, 10).forEach { m ->
+                PdChip(
+                    "$m min", selected = s.autosaveMinutes == m, enabled = s.autosaveEnabled,
+                    onClick = { AppStore.updateSettings { it.copy(autosaveMinutes = m) } },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ThemeCard(s: Settings) {
+    PdCard(Modifier.fillMaxWidth()) {
+        PdCardHeader("Tema")
+        PdMuted("Escuro (Contraste) ou claro com detalhes em verde (Selva).", Modifier.padding(top = 6.dp, bottom = 12.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("dark" to "Escuro", "light" to "Claro (Selva)", "system" to "Igual ao sistema").forEach { (mode, label) ->
+                PdChip(label, selected = s.themeMode == mode, onClick = { AppStore.updateSettings { it.copy(themeMode = mode) } })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColorsCard(s: Settings, onAdd: (String) -> Unit) {
+    PdCard(Modifier.fillMaxWidth()) {
+        PdCardHeader("Cores fixas")
+        PdMuted("Ficam sempre à mão na barra do leitor. Toque no × para tirar.", Modifier.padding(top = 6.dp))
+        Text("Marca-texto", style = MaterialTheme.typography.labelMedium, color = Pd.c.text, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
+        Palette(s.highlightColors, onRemove = { col -> AppStore.updateSettings { it.copy(highlightColors = it.highlightColors - col) } }) { onAdd("highlight") }
+        Text("Caneta, texto e formas", style = MaterialTheme.typography.labelMedium, color = Pd.c.text, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
+        Palette(s.penColors, onRemove = { col -> AppStore.updateSettings { it.copy(penColors = it.penColors - col) } }) { onAdd("pen") }
+    }
+}
+
+@Composable
+private fun ShortcutsCard(s: Settings, onEdit: (ShortcutAction) -> Unit) {
+    val c = Pd.c
+    PdCard(Modifier.fillMaxWidth()) {
+        PdCardHeader("Atalhos")
+        PdMuted("Para teclado físico. Toque numa linha para trocar a tecla. Setas, Page Up/Down e espaço sempre rolam.", Modifier.padding(top = 6.dp, bottom = 8.dp))
+        ShortcutAction.entries.forEachIndexed { i, a ->
+            if (i > 0) HorizontalDivider(color = c.track)
+            Row(
+                Modifier.fillMaxWidth().clickable { onEdit(a) }.padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(a.label, style = MaterialTheme.typography.titleSmall, color = c.text, modifier = Modifier.weight(1f))
+                val sc = s.shortcuts[a.name]
+                if (sc == null) Text("—", style = MaterialTheme.typography.labelLarge, color = c.muted)
+                else sc.keyParts().forEach { KeyCap(it) }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        PdButton(
+            "Restaurar atalhos padrão", style = PdButtonStyle.RAISED, height = 40.dp,
+            onClick = { AppStore.updateSettings { it.copy(shortcuts = defaultShortcuts()) } },
+        )
+    }
+}
+
+@Composable
 private fun ShortcutCaptureDialog(action: ShortcutAction, onDone: () -> Unit) {
+    val c = Pd.c
     val focus = remember { FocusRequester() }
     var captured by remember { mutableStateOf<Shortcut?>(AppStore.settings.shortcuts[action.name]) }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     AlertDialog(
         onDismissRequest = onDone,
-        title = { Text(action.label) },
+        containerColor = c.surface,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text(action.label, style = MaterialTheme.typography.titleLarge, color = c.text) },
         text = {
             Column(
                 Modifier.fillMaxWidth().focusRequester(focus).focusable()
@@ -201,72 +308,50 @@ private fun ShortcutCaptureDialog(action: ShortcutAction, onDone: () -> Unit) {
                         true
                     },
             ) {
-                Text("Pressione no teclado físico a tecla ou combinação desejada (ex.: H, Ctrl+H).")
-                Text(
-                    captured?.describe() ?: "Nenhum atalho",
-                    style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.padding(top = 16.dp),
-                )
+                PdMuted("Aperte no teclado físico a tecla ou combinação que você quer (ex.: H, Ctrl+H).")
+                Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val cap = captured
+                    if (cap == null) Text("Nenhum atalho", style = MaterialTheme.typography.titleMedium, color = c.muted)
+                    else cap.keyParts().forEach { KeyCap(it) }
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                val c = captured
+            PdButton("Salvar", onClick = {
+                val cap = captured
                 AppStore.updateSettings { st ->
                     // Uma combinação só pode pertencer a uma ação.
-                    val cleaned = st.shortcuts.filterValues { it != c }
-                    st.copy(shortcuts = if (c == null) cleaned - action.name else cleaned + (action.name to c))
+                    val cleaned = st.shortcuts.filterValues { it != cap }
+                    st.copy(shortcuts = if (cap == null) cleaned - action.name else cleaned + (action.name to cap))
                 }
                 onDone()
-            }) { Text("Salvar") }
+            })
         },
         dismissButton = {
-            Row {
-                TextButton(onClick = { captured = null }) { Text("Remover") }
-                TextButton(onClick = onDone) { Text("Cancelar") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PdButton("Remover", style = PdButtonStyle.RAISED, onClick = { captured = null })
+                PdButton("Cancelar", style = PdButtonStyle.RAISED, onClick = onDone)
             }
         },
-    )
-}
-
-@Composable
-fun Section(title: String) {
-    Column {
-        HorizontalDivider(Modifier.padding(top = 12.dp))
-        Text(
-            title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
-        )
-    }
-}
-
-@Composable
-fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    ListItem(
-        modifier = Modifier.clickable { onChange(!checked) },
-        headlineContent = { Text(title) },
-        supportingContent = { Text(subtitle) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
     )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Palette(colors: List<Long>, onRemove: (Long) -> Unit, onAdd: () -> Unit) {
-    FlowRow(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.Center) {
-        colors.forEach { c ->
+    val c = Pd.c
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        colors.forEach { col ->
             Box(contentAlignment = Alignment.TopEnd) {
-                ColorDot(c, selected = false, size = 40) {}
+                ColorDot(col, selected = false, size = 40) {}
                 if (colors.size > 1) {
                     Box(
-                        Modifier.size(18.dp).clickable { onRemove(c) },
+                        Modifier.size(20.dp).clip(CircleShape).background(c.inverse).clickable { onRemove(col) },
                         contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Filled.Close, "Remover cor", Modifier.size(14.dp)) }
+                    ) { Icon(Icons.Filled.Close, "Remover cor", Modifier.size(13.dp), tint = c.onInverse) }
                 }
             }
         }
-        OutlinedIconButton(onClick = onAdd, modifier = Modifier.padding(3.dp).size(40.dp), shape = CircleShape) {
-            Icon(Icons.Filled.Add, "Adicionar cor")
-        }
+        PdCircleButton(Icons.Filled.Add, "Adicionar cor", onClick = onAdd, size = 40.dp)
     }
 }

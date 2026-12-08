@@ -73,12 +73,16 @@ object AppStore {
     // ---- Recentes ----
     fun touchRecent(uri: String, name: String) = update { d ->
         val old = d.recents.firstOrNull { it.uri == uri }
-        val entry = RecentDoc(uri, name, System.currentTimeMillis(), old?.lastPage ?: 0)
+        val entry = RecentDoc(uri, name, System.currentTimeMillis(), old?.lastPage ?: 0, old?.pageCount ?: 0)
         d.copy(recents = (listOf(entry) + d.recents.filter { it.uri != uri }).take(50))
     }
 
     fun setLastPage(uri: String, page: Int) = update { d ->
         d.copy(recents = d.recents.map { if (it.uri == uri) it.copy(lastPage = page) else it })
+    }
+
+    fun setPageCount(uri: String, count: Int) = update { d ->
+        d.copy(recents = d.recents.map { if (it.uri == uri) it.copy(pageCount = count) else it })
     }
 
     fun removeRecent(uri: String) = update { d -> d.copy(recents = d.recents.filter { it.uri != uri }) }

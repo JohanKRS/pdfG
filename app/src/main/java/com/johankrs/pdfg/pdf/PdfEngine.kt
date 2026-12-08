@@ -14,6 +14,7 @@ import com.artifex.mupdf.fitz.Quad
 import com.artifex.mupdf.fitz.Rect
 import com.artifex.mupdf.fitz.StructuredText
 import com.artifex.mupdf.fitz.android.AndroidDrawDevice
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -93,6 +94,14 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
     }
 
     // Caches pequenos (LRU): PDFs enormes não podem manter todas as páginas na memória.
+    @Volatile private var closed = false
+
+    /** Roda [block] na thread do MuPDF, recusando se o documento já foi fechado. */
+    private suspend fun <T> onDoc(block: suspend CoroutineScope.() -> T): T = withContext(dispatcher) {
+        if (closed) throw IllegalStateException("O documento já foi fechado")
+        block()
+    }
+
     private val pages = object : LinkedHashMap<Int, PDFPage>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, PDFPage>): Boolean {
             if (size <= 12) return false
@@ -134,7 +143,7 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
         }
     }
 
-    suspend fun pageGeoms(): List<PageGeom> = withContext(dispatcher) {
+    suspend fun pageGeoms(): List<PageGeom> = onDoc {
         val n = doc.countPages()
         (0 until n).map { i ->
             // Só lê o tamanho: não guarda a página em cache (rápido mesmo com milhares de páginas).
@@ -146,7 +155,7 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
         }
     }
 
-    suspend fun render(i: Int, widthPx: Int): Bitmap = withContext(dispatcher) {
+    suspend fun render(i: Int, widthPx: Int): Bitmap = onDoc {
         val p = page(i)
         val b = p.bounds
         val pw = max(1f, b.x1 - b.x0)
@@ -168,20 +177,37 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
     }
 
     /** Quadriláteros do texto entre dois pontos (para destacar/sublinhar/tachar). */
-    suspend fun textQuads(i: Int, a: PtF, b: PtF): List<QuadF> = withContext(dispatcher) {
+    suspend fun textQuads(i: Int, a: PtF, b: PtF): List<QuadF> = onDoc {
         val qs: Array<Quad>? = text(i).highlight(Point(a.x, a.y), Point(b.x, b.y))
         qs.orEmpty().map { it.toQuadF() }
     }
 
-    suspend fun search(i: Int, needle: String): List<List<QuadF>> = withContext(dispatcher) {
+    suspend fun search(i: Int, needle: String): List<List<QuadF>> = onDoc {
         val hits: Array<Array<Quad>>? = page(i).search(needle)
         hits.orEmpty().map { hit -> hit.map { it.toQuadF() } }
+    }
+
+    /** Busca com um trecho da linha de cada resultado (para a lista do painel). */
+    suspend fun searchWithSnippets(i: Int, needle: String): List<Pair<List<QuadF>, String>> = onDoc {
+        val p = page(i)
+        val hits: Array<Array<Quad>>? = p.search(needle)
+        if (hits.isNullOrEmpty()) return@onDoc emptyList()
+        val b = p.bounds
+        val st = text(i)
+        hits.map { hit ->
+            val qs = hit.map { it.toQuadF() }
+            val top = qs.minOf { it.top }
+            val bottom = qs.maxOf { it.bottom }
+            val mid = (top + bottom) / 2f
+            val line = runCatching { st.copy(Point(b.x0, mid), Point(b.x1, mid)) }.getOrNull().orEmpty()
+            qs to line.replace('\n', ' ').trim()
+        }
     }
 
     private fun Quad.toQuadF() = QuadF(ul_x, ul_y, ur_x, ur_y, ll_x, ll_y, lr_x, lr_y)
     private fun QuadF.toQuad() = Quad(ulx, uly, urx, ury, llx, lly, lrx, lry)
 
-    suspend fun annotations(i: Int): List<AnnotInfo> = withContext(dispatcher) {
+    suspend fun annotations(i: Int): List<AnnotInfo> = onDoc {
         val list: Array<PDFAnnotation>? = page(i).annotations
         list.orEmpty().mapIndexedNotNull { idx, a ->
             val t = a.type
@@ -193,7 +219,7 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
         }
     }
 
-    suspend fun deleteAnnotation(i: Int, index: Int) = withContext(dispatcher) {
+    suspend fun deleteAnnotation(i: Int, index: Int) = onDoc {
         operation("Apagar") {
             val p = page(i)
             val list: Array<PDFAnnotation> = p.annotations ?: return@operation
@@ -202,8 +228,8 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
         }
     }
 
-    suspend fun addMarkup(i: Int, kind: MarkupKind, quads: List<QuadF>, color: Long) = withContext(dispatcher) {
-        if (quads.isEmpty()) return@withContext
+    suspend fun addMarkup(i: Int, kind: MarkupKind, quads: List<QuadF>, color: Long) = onDoc {
+        if (quads.isEmpty()) return@onDoc
         operation("Marcação") {
             val p = page(i)
             val type = when (kind) {
@@ -219,8 +245,8 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
         }
     }
 
-    suspend fun addInk(i: Int, stroke: List<PtF>, color: Long, width: Float) = withContext(dispatcher) {
-        if (stroke.isEmpty()) return@withContext
+    suspend fun addInk(i: Int, stroke: List<PtF>, color: Long, width: Float) = onDoc {
+        if (stroke.isEmpty()) return@onDoc
         operation("Caneta") {
             val p = page(i)
             val a = p.createAnnotation(PDFAnnotation.TYPE_INK)
@@ -233,7 +259,7 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
         }
     }
 
-    suspend fun addShape(i: Int, kind: ShapeKind, a: PtF, b: PtF, color: Long, width: Float) = withContext(dispatcher) {
+    suspend fun addShape(i: Int, kind: ShapeKind, a: PtF, b: PtF, color: Long, width: Float) = onDoc {
         operation("Forma") {
             val p = page(i)
             when (kind) {
@@ -265,7 +291,7 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
      */
     suspend fun addText(
         i: Int, rect: RectF, text: String, size: Float, color: Long, bold: Boolean, italic: Boolean,
-    ) = withContext(dispatcher) {
+    ) = onDoc {
         operation("Texto") {
             val p = page(i)
             val a = p.createAnnotation(PDFAnnotation.TYPE_FREE_TEXT)
@@ -300,14 +326,14 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
     }
 
     /** Fonte usada na aparência de uma anotação de texto (para testes automáticos). */
-    suspend fun freeTextFont(i: Int, index: Int): String? = withContext(dispatcher) {
-        val a = page(i).annotations?.getOrNull(index) ?: return@withContext null
+    suspend fun freeTextFont(i: Int, index: Int): String? = onDoc {
+        val a = page(i).annotations?.getOrNull(index) ?: return@onDoc null
         runCatching {
             a.getObject().get("AP").get("N").get("Resources").get("Font").get("Helv").get("BaseFont").asName()
         }.getOrNull()
     }
 
-    suspend fun insertBlankPage(after: Int) = withContext(dispatcher) {
+    suspend fun insertBlankPage(after: Int) = onDoc {
         val n = doc.countPages()
         val ref = if (n > 0) page(after.coerceIn(0, n - 1)).bounds else Rect(0f, 0f, 595f, 842f)
         val w = max(1f, ref.x1 - ref.x0)
@@ -319,14 +345,14 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
         dropCaches()
     }
 
-    suspend fun canUndo(): Boolean = withContext(dispatcher) { doc.canUndo() }
-    suspend fun canRedo(): Boolean = withContext(dispatcher) { doc.canRedo() }
+    suspend fun canUndo(): Boolean = onDoc { doc.canUndo() }
+    suspend fun canRedo(): Boolean = onDoc { doc.canRedo() }
 
-    suspend fun undo() = withContext(dispatcher) {
+    suspend fun undo() = onDoc {
         if (doc.canUndo()) { dropCaches(); doc.undo() }
     }
 
-    suspend fun redo() = withContext(dispatcher) {
+    suspend fun redo() = onDoc {
         if (doc.canRedo()) { dropCaches(); doc.redo() }
     }
 
@@ -339,7 +365,7 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
      */
     private var fullSavesOnly = false
 
-    suspend fun saveWork(): File = withContext(dispatcher) {
+    suspend fun saveWork(): File = onDoc {
         val incremental = !fullSavesOnly && workFile.exists() && runCatching { doc.canBeSavedIncrementally() }.getOrDefault(false)
         if (incremental) {
             doc.save(workFile.absolutePath, "incremental")
@@ -355,7 +381,10 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
         workFile
     }
 
+    /** Fecha o documento. Depois disso, qualquer chamada falha com erro (nunca um crash nativo). */
     suspend fun close() = withContext(dispatcher) {
+        if (closed) return@withContext
+        closed = true
         dropCaches()
         runCatching { doc.destroy() }
     }

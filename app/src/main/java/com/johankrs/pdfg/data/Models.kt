@@ -8,6 +8,7 @@ data class RecentDoc(
     val name: String,
     val lastOpened: Long,
     val lastPage: Int = 0,
+    val pageCount: Int = 0,
 )
 
 @Serializable
@@ -28,18 +29,18 @@ data class Shortcut(
 
 /** Ações que podem receber atalho configurável. */
 enum class ShortcutAction(val label: String) {
-    TOGGLE_HIGHLIGHT("Ativar/desativar destaque (highlight)"),
-    TOGGLE_UNDERLINE("Ativar/desativar sublinhado"),
-    TOGGLE_STRIKE("Ativar/desativar tachado"),
-    TOGGLE_PEN("Ativar/desativar caneta"),
-    TOGGLE_TEXT("Ativar/desativar caixa de texto"),
-    TOGGLE_SELECT("Ativar/desativar seleção"),
-    NEXT_COLOR("Próxima cor"),
+    TOGGLE_HIGHLIGHT("Marca-texto"),
+    TOGGLE_UNDERLINE("Sublinhar"),
+    TOGGLE_STRIKE("Riscar"),
+    TOGGLE_PEN("Caneta"),
+    TOGGLE_TEXT("Caixa de texto"),
+    TOGGLE_SELECT("Selecionar"),
+    NEXT_COLOR("Trocar cor"),
     UNDO("Desfazer"),
     REDO("Refazer"),
     SAVE("Salvar agora"),
-    SEARCH("Procurar texto"),
-    BOOKMARK("Marcar/desmarcar página"),
+    SEARCH("Buscar"),
+    BOOKMARK("Marcar página"),
 }
 
 // Códigos de tecla do Android (android.view.KeyEvent), repetidos aqui para o padrão.
@@ -74,12 +75,14 @@ fun defaultShortcuts(): Map<String, Shortcut> = mapOf(
 @Serializable
 data class Settings(
     /** Cores fixas do destaque (ARGB). */
-    val highlightColors: List<Long> = listOf(0xFFFFEB3B, 0xFF8BC34A, 0xFF4FC3F7, 0xFFF48FB1, 0xFFFFB74D),
+    val highlightColors: List<Long> = listOf(0xFFFFD60A, 0xFF5BE08A, 0xFF6CB8FF, 0xFFFF9A6B),
     /** Cores fixas da caneta, formas, texto, sublinhado e tachado (ARGB). */
     val penColors: List<Long> = listOf(0xFF212121, 0xFFE53935, 0xFF1E88E5, 0xFF43A047, 0xFF8E24AA),
     val autosaveEnabled: Boolean = true,
     val autosaveMinutes: Int = 3,
     val keepScreenOn: Boolean = true,
+    /** "dark" (D3 Contraste), "light" (Selva claro) ou "system". */
+    val themeMode: String = "system",
     /** Se ligado, só a caneta (stylus) desenha; o dedo continua rolando a página. */
     val stylusOnly: Boolean = false,
     val shortcuts: Map<String, Shortcut> = defaultShortcuts(),

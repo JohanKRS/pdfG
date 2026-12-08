@@ -41,9 +41,9 @@ import java.io.FileOutputStream
 
 enum class Tool(val label: String) {
     SELECT("Selecionar"),
-    HIGHLIGHT("Destacar"),
+    HIGHLIGHT("Marca-texto"),
     UNDERLINE("Sublinhar"),
-    STRIKE("Tachar"),
+    STRIKE("Riscar"),
     PEN("Caneta"),
     TEXT("Texto"),
     RECT("Quadrado"),
@@ -56,7 +56,7 @@ enum class Tool(val label: String) {
 }
 
 data class Selection(val page: Int, val index: Int, val bounds: RectF)
-data class SearchHit(val page: Int, val quads: List<QuadF>)
+data class SearchHit(val page: Int, val quads: List<QuadF>, val snippet: String = "")
 
 sealed interface LoadState {
     data object Loading : LoadState
@@ -91,6 +91,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     var highlightColor by mutableStateOf(AppStore.settings.highlightColors.firstOrNull() ?: 0xFFFFEB3B)
     var penColor by mutableStateOf(AppStore.settings.penColors.firstOrNull() ?: 0xFF212121)
     var strokeWidth by mutableStateOf(2f)
+    /** Negrito/itálico padrão da próxima caixa de texto (botões N e I do dock). */
+    var textBold by mutableStateOf(false)
+    var textItalic by mutableStateOf(false)
     var selection by mutableStateOf<Selection?>(null)
         private set
 
@@ -154,6 +157,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 engine = e
                 pages.clear(); pages.addAll(e.pageGeoms())
                 AppStore.touchRecent(target.toString(), title)
+                AppStore.setPageCount(target.toString(), pages.size)
                 state = LoadState.Ready
                 val last = AppStore.data.value.recents.firstOrNull { it.uri == target.toString() }?.lastPage ?: 0
                 if (last in pages.indices && last > 0) scrollRequests.trySend(last)
@@ -365,6 +369,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 dirty = true
                 afterStructuralChange()
                 scrollRequests.trySend(after + 1)
+                AppStore.setPageCount(uri.toString(), pages.size)
                 messages.trySend("Página em branco inserida.")
             } catch (t: Throwable) {
                 Log.e(tag, "insertBlankPage", t)
@@ -407,8 +412,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 for (p in pages.indices) {
                     if (!isActive) break
-                    val hits = runCatching { e.search(p, query) }.getOrDefault(emptyList())
-                    hits.forEach { searchHits.add(SearchHit(p, it)) }
+                    val hits = runCatching { e.searchWithSnippets(p, query) }.getOrDefault(emptyList())
+                    hits.forEach { (quads, snippet) -> searchHits.add(SearchHit(p, quads, snippet)) }
                     if (searchIndex == -1 && searchHits.isNotEmpty() && !keepIndex) {
                         searchIndex = 0
                         scrollRequests.trySend(searchHits[0].page)
@@ -513,8 +518,30 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveAs(target: Uri) { viewModelScope.launch { save(auto = false, target = target) } }
 
+    @Volatile private var lastVisiblePage = 0
+
     fun rememberPage(page: Int) {
+        lastVisiblePage = page
         if (opened && state == LoadState.Ready) AppStore.setLastPage(uri.toString(), page)
+    }
+
+    /** Guarda uma miniatura da página atual (usada no "Continuar lendo" da biblioteca). */
+    fun saveThumbnail() {
+        val e = engine ?: return
+        viewModelScope.launch { writeThumbnail(e, lastVisiblePage) }
+    }
+
+    private suspend fun writeThumbnail(e: PdfEngine, page: Int) {
+        if (state != LoadState.Ready || page !in pages.indices) return
+        runCatching {
+            val bmp = e.render(page, 240)
+            withContext(Dispatchers.IO) {
+                val f = DocFiles.thumbFile(getApplication(), uri.toString())
+                val tmp = File(f.parentFile, f.name + ".tmp")
+                FileOutputStream(tmp).use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+                tmp.renameTo(f)
+            }
+        }.onFailure { Log.w(tag, "Miniatura", it) }
     }
 
     override fun onCleared() {
@@ -523,14 +550,19 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         autosaveJob?.cancel()
         if (e != null) {
             val wasDirty = dirty
+            val thumbPage = lastVisiblePage
             pendingClose = PdfgApp.appScope.launch {
-                if (wasDirty) {
-                    // Última garantia: grava ao fechar o documento.
-                    engine = e
-                    runCatching { save(auto = true) }
-                    engine = null
+                try {
+                    if (wasDirty) {
+                        // Última garantia: grava ao fechar o documento.
+                        engine = e
+                        runCatching { save(auto = true) }
+                        engine = null
+                    }
+                    writeThumbnail(e, thumbPage)
+                } finally {
+                    e.close()
                 }
-                e.close()
             }
         }
         bitmapCache.evictAll()
