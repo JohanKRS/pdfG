@@ -583,6 +583,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 FileOutputStream(tmp).use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
                 tmp.renameTo(f)
             }
+            DocFiles.thumbsVersion.value = System.currentTimeMillis()
         }.onFailure { Log.w(tag, "Miniatura", it) }
     }
 

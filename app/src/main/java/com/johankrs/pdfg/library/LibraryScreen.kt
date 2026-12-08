@@ -239,7 +239,8 @@ private fun progressOf(r: RecentDoc): Float =
 private fun ContinueCard(r: RecentDoc, wide: Boolean, onContinue: () -> Unit) {
     val ctx = LocalContext.current
     val c = Pd.c
-    val thumb by produceState<ImageBitmap?>(null, r.uri, r.lastOpened) {
+    val thumbVersion by DocFiles.thumbsVersion.collectAsState()
+    val thumb by produceState<ImageBitmap?>(null, r.uri, r.lastOpened, thumbVersion) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 val f = DocFiles.thumbFile(ctx, r.uri)

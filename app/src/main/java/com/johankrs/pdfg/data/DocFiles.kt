@@ -1,6 +1,7 @@
 package com.johankrs.pdfg.data
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import java.io.File
 import java.security.MessageDigest
@@ -25,6 +26,9 @@ object DocFiles {
     fun thumbDir(ctx: Context) = File(ctx.filesDir, "thumbs").apply { mkdirs() }
     /** Miniatura da última página lida (para o "Continuar lendo"). */
     fun thumbFile(ctx: Context, uri: String) = File(thumbDir(ctx), "${key(uri)}.jpg")
+
+    /** Muda quando uma miniatura nova é gravada, para a biblioteca recarregar a imagem. */
+    val thumbsVersion = MutableStateFlow(0L)
 
     /** Trava curta usada para que o backup nunca leia um arquivo no meio de uma gravação. */
     fun lock(uri: String): Mutex = locks.getOrPut(key(uri)) { Mutex() }
