@@ -9,6 +9,7 @@ import com.johankrs.pdfg.diag.CrashLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class PdfgApp : Application() {
     override fun onCreate() {
@@ -21,6 +22,9 @@ class PdfgApp : Application() {
         runCatching { DocFiles.cleanup(this, AppStore.data.value.recents.map { it.uri }) }
         // (Re)agenda o backup automático no Google Drive, se ativado.
         runCatching { Backup.schedule(this) }
+        // Cria a pasta do app no armazenamento (Android/data/com.johankrs.pdfg/files).
+        // O teste de uso no emulador copia os PDFs de exemplo para lá.
+        appScope.launch(Dispatchers.IO) { runCatching { getExternalFilesDir(null) } }
     }
 
     @Suppress("DEPRECATION")

@@ -24,10 +24,11 @@ PKG = "com.johankrs.pdfg"
 ACTIVITY = f"{PKG}/.MainActivity"
 REMOTE_DIR = f"/storage/emulated/0/Android/data/{PKG}/files"
 
+# (nome, largura x altura na posição em que a pessoa segura, densidade)
 SCREENS = [
-    ("tablet-deitado", "2560x1600", 320),
-    ("tablet-em-pe", "1600x2560", 320),
-    ("celular", "1080x2400", 420),
+    ("tablet-deitado", (2560, 1600), 320),
+    ("tablet-em-pe", (1600, 2560), 320),
+    ("celular", (1080, 2400), 420),
 ]
 
 warnings = []
@@ -192,6 +193,11 @@ def text(t):
     return lambda n: n.get("text") == t
 
 
+def label(t):
+    """Texto visível ou descrição (botões só com ícone)."""
+    return lambda n: n.get("text") == t or n.get("content-desc") == t
+
+
 def cls(c):
     return lambda n: n.get("class") == c
 
@@ -236,6 +242,31 @@ def shot(out_dir, name):
     log(f"captura: {name}")
 
 
+def natural_size():
+    """Tamanho físico da tela, na orientação natural do aparelho."""
+    m = re.search(r"Physical size: (\d+)x(\d+)", sh("wm size"))
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+
+def set_screen(tag, want, dpi):
+    """Simula a tela pedida: tamanho na orientação natural + girar quando precisa."""
+    w, h = want
+    nw, nh = natural_size()
+    natural_landscape = nw > nh
+    rotate = (w > h) != natural_landscape
+    size = f"{h}x{w}" if rotate else f"{w}x{h}"
+    sh("settings put system accelerometer_rotation 0")
+    sh(f"settings put system user_rotation {1 if rotate else 0}")
+    log(f"{tag}: físico {nw}x{nh}; wm size {size} {sh(f'wm size {size}').strip()} / densidade {dpi} {sh(f'wm density {dpi}').strip()}")
+    time.sleep(3)
+    root = dump()
+    node = next(root.iter("node"), None) if root is not None else None
+    bounds = node.get("bounds") if node is not None else "?"
+    log(f"{tag}: tela agora {bounds} ({sh('wm size').strip()})")
+    if f"[{w},{h}]" not in bounds:
+        warn(f"{tag}: a tela ficou {bounds}, esperava {w}x{h}")
+
+
 def open_pdf(name):
     uri = "file://" + REMOTE_DIR + "/" + urllib.parse.quote(name)
     sh(f"am start -W -a android.intent.action.VIEW -t application/pdf -d '{uri}' -f 0x10008000 -n {ACTIVITY}")
@@ -269,12 +300,22 @@ def main():
     adb("uninstall", PKG)
     log(adb("install", "-r", apk, timeout=300))
     adb("logcat", "-b", "crash", "-c")
-    sh(f"mkdir -p '{REMOTE_DIR}'")
-    for name in docs:
-        log(adb("push", os.path.join(tmp, name), f"{REMOTE_DIR}/{name}"))
     sh("settings put system screen_off_timeout 1800000")
     sh("input keyevent 224")  # acorda a tela
     sh("wm dismiss-keyguard")
+    # Abre o app uma vez: ele cria a própria pasta no armazenamento (o shell não pode criá-la no Android 11).
+    log(sh(f"am start -W -n {ACTIVITY}"))
+    time.sleep(4)
+    check_alive("primeira abertura")
+    log(sh(f"ls -ld '{REMOTE_DIR}'"))
+    for name in docs:
+        log(adb("push", os.path.join(tmp, name), f"{REMOTE_DIR}/{name}"))
+    listing = sh(f"ls -l '{REMOTE_DIR}'")
+    log(listing)
+    for name in docs:
+        if name not in listing:
+            warn(f"o PDF {name} não foi copiado para o emulador")
+    sh(f"am force-stop {PKG}")
 
     # Os outros PDFs entram na lista de recentes; o CTB fica por último (é o "Continuar lendo").
     for name in ["Resoluções do CONTRAN (compilado).pdf", "Fiscalização de cargas.pdf"]:
@@ -290,11 +331,9 @@ def main():
         for theme in ["yes", "no"]:
             sh(f"cmd uimode night {theme}")
             theme_name = "escuro" if theme == "yes" else "claro"
-            for screen, size, dpi in SCREENS:
+            for screen, want, dpi in SCREENS:
                 tag = f"{screen}-{theme_name}"
-                sh(f"wm size {size}")
-                sh(f"wm density {dpi}")
-                time.sleep(2)
+                set_screen(tag, want, dpi)
 
                 open_pdf("CTB Anotado para a PRF.pdf")
                 if wait_for(desc("Página 1"), 25) is None:
@@ -323,10 +362,10 @@ def main():
                 shot(out_dir, f"{tag}-2-busca")
 
                 for _ in range(3):
-                    if find(text("Abrir PDF")) is not None:
+                    if find(label("Abrir PDF")) is not None:
                         break
                     back()
-                if wait_for(text("Abrir PDF"), 10) is None:
+                if wait_for(label("Abrir PDF"), 10) is None:
                     warn(f"{tag}: não voltou para a biblioteca")
                 time.sleep(3)
                 check_alive(f"{tag}: voltar para a biblioteca")
@@ -340,6 +379,7 @@ def main():
     finally:
         sh("wm size reset")
         sh("wm density reset")
+        sh("settings put system user_rotation 0")
         sh("cmd uimode night no")
 
     check_alive("final")

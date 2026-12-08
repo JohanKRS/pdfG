@@ -70,6 +70,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.johankrs.pdfg.data.AppStore
@@ -140,11 +141,21 @@ fun LibraryScreen(onOpen: (String) -> Unit, onOpenSettings: () -> Unit) {
                     searching = !searching; if (!searching) query = ""
                 })
                 Spacer(Modifier.width(10.dp))
-                PdButton("Abrir PDF", onClick = { picker.launch(arrayOf("application/pdf")) }, leading = Icons.Filled.Add)
+                if (size == LibSize.NARROW) {
+                    // Celular: só o "+" (o texto inteiro empurrava o botão para fora da tela).
+                    PdCircleButton(
+                        Icons.Filled.Add, "Abrir PDF", onClick = { picker.launch(arrayOf("application/pdf")) },
+                        size = 46.dp, tint = Pd.c.onPrimary, background = Pd.c.primary,
+                    )
+                } else {
+                    PdButton("Abrir PDF", onClick = { picker.launch(arrayOf("application/pdf")) }, leading = Icons.Filled.Add)
+                }
             }
             if (!wide) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 10.dp)) {
-                    Tabs(tab) { t -> if (t == LibTab.AJUSTES) onOpenSettings() else tab = t }
+                    Tabs(tab, spacing = if (size == LibSize.NARROW) 18.dp else 24.dp) { t ->
+                        if (t == LibTab.AJUSTES) onOpenSettings() else tab = t
+                    }
                 }
             }
             if (searching) {
@@ -160,9 +171,9 @@ fun LibraryScreen(onOpen: (String) -> Unit, onOpenSettings: () -> Unit) {
 }
 
 @Composable
-private fun Tabs(current: LibTab, onSelect: (LibTab) -> Unit) {
+private fun Tabs(current: LibTab, spacing: Dp = 24.dp, onSelect: (LibTab) -> Unit) {
     val c = Pd.c
-    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(spacing)) {
         LibTab.entries.forEach { t ->
             val sel = t == current
             Column(Modifier.clickable { onSelect(t) }.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
