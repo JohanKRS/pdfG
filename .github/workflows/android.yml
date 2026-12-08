@@ -118,8 +118,15 @@ jobs:
           # bash com pipefail: sem isso, o "| tee" escondia uma falha dos testes.
           # Depois dos testes do motor, o APK de release otimizado (R8) é usado como uma
           # pessoa usaria (capturas.py): se ele fechar com erro, a release não sai.
+          # Verificador de memória do Android (malloc debug) ligado só para o pedefe: libera
+          # memória duas vezes, escreve fora do lugar ou usa depois de liberar = o app para na
+          # hora, com a pilha de quem fez. Ajuda a achar fechamentos nativos raros.
           script: |
-            chmod +x gradlew && bash -o pipefail -c "./gradlew --no-daemon connectedDebugAndroidTest 2>&1 | tee test.log"
+            adb root || true
+            sleep 4 && adb wait-for-device
+            adb shell "setprop wrap.com.johankrs.pdfg \"LIBC_DEBUG_MALLOC_OPTIONS='free_track=200 guard=16 verify_pointers abort_on_error'\"" || true
+            echo "wrap.com.johankrs.pdfg = $(adb shell getprop wrap.com.johankrs.pdfg)"
+            chmod +x gradlew && bash -o pipefail -c "./gradlew --no-daemon connectedDebugAndroidTest 2>&1 | tee test.log" || { adb logcat -d | grep -E 'malloc_debug|F DEBUG|F libc|AndroidRuntime' | tail -400; exit 1; }
             bash -o pipefail -c "./gradlew --no-daemon assembleRelease -Ppedefe.debugSigning=true -Ppedefe.extraAbi=x86_64 2>&1 | tee smoke-build.log"
             bash -o pipefail -c "python3 .github/ci/capturas.py app/build/outputs/apk/release/app-release.apk capturas 2>&1 | tee capturas.log"
 

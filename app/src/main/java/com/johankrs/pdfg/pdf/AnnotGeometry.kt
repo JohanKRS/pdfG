@@ -134,6 +134,45 @@ object AnnotHit {
         return dist <= tol
     }
 
+    /**
+     * O MuPDF devolve um quadrilátero por palavra (ou por pedaço de linha). Em texto
+     * justificado os espaços ficam largos e o marca-texto saía "picotado". Aqui os
+     * pedaços seguidos da mesma linha viram uma faixa só. Não junta colunas diferentes
+     * (vão maior que [maxGapRatio] vezes a altura da linha) nem texto inclinado.
+     */
+    fun mergeLineQuads(quads: List<QuadF>, maxGapRatio: Float = 1.6f): List<QuadF> {
+        val out = ArrayList<QuadF>(quads.size)
+        var cur: QuadF? = null
+        for (q in quads) {
+            val c = cur
+            cur = if (c != null && sameLine(c, q, maxGapRatio)) {
+                QuadF.fromRect(min(c.left, q.left), min(c.top, q.top), max(c.right, q.right), max(c.bottom, q.bottom))
+            } else {
+                if (c != null) out += c
+                q
+            }
+        }
+        cur?.let { out += it }
+        return out
+    }
+
+    private fun upright(q: QuadF): Boolean {
+        val h = q.bottom - q.top
+        return h > 0f && abs(q.uly - q.ury) <= h * 0.15f && abs(q.lly - q.lry) <= h * 0.15f &&
+            abs(q.ulx - q.llx) <= h * 0.15f && abs(q.urx - q.lrx) <= h * 0.15f
+    }
+
+    private fun sameLine(a: QuadF, b: QuadF, maxGapRatio: Float): Boolean {
+        if (!upright(a) || !upright(b)) return false
+        val ha = a.bottom - a.top
+        val hb = b.bottom - b.top
+        val overlap = min(a.bottom, b.bottom) - max(a.top, b.top)
+        if (overlap < 0.5f * min(ha, hb)) return false
+        // Da esquerda para a direita, com um vão de no máximo algumas letras.
+        val gap = b.left - a.right
+        return gap >= -0.5f * max(ha, hb) && gap <= maxGapRatio * max(ha, hb)
+    }
+
     /** Retângulo que contém todos os pontos. */
     fun boundsOf(points: List<PtF>): RectF {
         var x0 = Float.MAX_VALUE

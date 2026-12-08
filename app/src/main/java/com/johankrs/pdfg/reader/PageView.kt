@@ -93,6 +93,20 @@ fun PageView(
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragEnd by remember { mutableStateOf<Offset?>(null) }
 
+    // Depois de soltar, a prévia do desenho fica até a página redesenhada chegar.
+    var holdPreview by remember { mutableStateOf(false) }
+    fun dropHeldPreview() {
+        if (!holdPreview) return
+        holdPreview = false
+        dragStart = null; dragEnd = null
+        livePoints.clear()
+        vm.clearPreview()
+    }
+    LaunchedEffect(bmp) { dropHeldPreview() }
+    LaunchedEffect(holdPreview) {
+        if (holdPreview) { delay(1500); dropHeldPreview() }
+    }
+
     // Item selecionado: imagens para a prévia do arraste e o arraste em andamento.
     val selHere = vm.selection?.takeIf { it.page == index }
     var images by remember(index) { mutableStateOf<DragImages?>(null) }
@@ -216,6 +230,7 @@ fun PageView(
                 if (stylusOnly && down.type != PointerType.Stylus) return@awaitEachGesture
                 down.consume()
                 val start = down.position
+                if (holdPreview) { holdPreview = false; vm.clearPreview() }
                 dragStart = start; dragEnd = start
                 livePoints.clear(); livePoints.add(start)
                 // Caneta, seta curva e marca-texto livre seguem o caminho do dedo.
@@ -270,7 +285,9 @@ fun PageView(
                     }
                 }
                 val end = dragEnd ?: start
+                var committed = false
                 if (finished) {
+                    committed = true
                     when (tool) {
                         Tool.PEN -> vm.commitInk(index, livePoints.map { toPage(it) })
                         Tool.HIGHLIGHT ->
@@ -283,13 +300,18 @@ fun PageView(
                         Tool.ARROW ->
                             if (freehand) vm.commitPathArrow(index, livePoints.map { toPage(it) })
                             else vm.commitShape(index, ShapeKind.ARROW, toPage(start), toPage(end))
-                        else -> {}
+                        else -> committed = false
                     }
                 } else {
                     vm.clearPreview()
                 }
-                dragStart = null; dragEnd = null
-                livePoints.clear()
+                if (committed) {
+                    // O desenho fica na tela até a página nova (com a anotação) chegar: sem piscar.
+                    holdPreview = true
+                } else {
+                    dragStart = null; dragEnd = null
+                    livePoints.clear()
+                }
             }
         }
     }

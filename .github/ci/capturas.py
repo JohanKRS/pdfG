@@ -323,9 +323,14 @@ def check_alive(step):
         log("=== O APP FECHOU COM ERRO ===")
         log(crash[-6000:])
         # O que o app e o sistema estavam fazendo logo antes (ajuda nos travamentos nativos).
-        main = adb("logcat", "-d", "-b", "main,system", "-t", "250")
+        # Verificador de memória (malloc debug): quem liberou/estragou a memória.
+        md = adb("logcat", "-d", "-b", "main", "-s", "malloc_debug:*", "DEBUG:*", "libc:*")
+        if md.strip():
+            log("=== malloc_debug / DEBUG ===")
+            log(md[-30000:])
+        main = adb("logcat", "-d", "-b", "main,system", "-t", "400")
         log("=== logcat (últimas linhas) ===")
-        log(main[-20000:])
+        log("\n".join(l for l in main.splitlines() if "InputReader" not in l)[-20000:])
         with open("crash.txt", "w") as f:
             f.write(crash[-6000:])
         raise SystemExit(f"O app fechou com erro durante: {step}")
@@ -468,6 +473,8 @@ def main():
     log(sh(f"am start -W -n {ACTIVITY}"))
     time.sleep(4)
     check_alive("primeira abertura")
+    md = adb("logcat", "-d", "-b", "main", "-s", "malloc_debug:*")
+    log("malloc debug: " + ("ATIVO" if "enabled" in md or "malloc debug" in md else "não apareceu no logcat") + " | " + md.strip()[-300:])
     sh(f"am force-stop {PKG}")
     push_docs(tmp, docs)
 

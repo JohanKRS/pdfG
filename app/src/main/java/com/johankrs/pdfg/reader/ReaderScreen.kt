@@ -78,10 +78,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -115,12 +117,13 @@ import com.johankrs.pdfg.data.ShortcutAction
 import com.johankrs.pdfg.library.fmtInt
 import com.johankrs.pdfg.pdf.PtF
 import com.johankrs.pdfg.ui.Pd
+import com.johankrs.pdfg.ui.findActivity
 import com.johankrs.pdfg.ui.PdButton
 import com.johankrs.pdfg.ui.PdButtonStyle
 import com.johankrs.pdfg.ui.PdCircleButton
-import com.johankrs.pdfg.ui.findActivity
 import com.johankrs.pdfg.ui.pdFieldColors
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -131,7 +134,6 @@ fun Shortcut.matches(e: KeyEvent) =
 @OptIn(FlowPreview::class)
 @Composable
 fun ReaderScreen(vm: ReaderViewModel, onBack: () -> Unit, onOpenSettings: () -> Unit) {
-    val ctx = LocalContext.current
     val c = Pd.c
     val scope = rememberCoroutineScope()
     val data by AppStore.data.collectAsState()
@@ -166,13 +168,6 @@ fun ReaderScreen(vm: ReaderViewModel, onBack: () -> Unit, onOpenSettings: () -> 
     }
     BackHandler { if (panelOpen) closePanel() else goBack() }
 
-    // Tela sempre ligada enquanto o documento está aberto (se ativado).
-    DisposableEffect(settings.keepScreenOn) {
-        val window = ctx.findActivity()?.window
-        if (settings.keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-    }
 
     val currentPage by remember {
         derivedStateOf {
@@ -278,7 +273,22 @@ fun ReaderScreen(vm: ReaderViewModel, onBack: () -> Unit, onOpenSettings: () -> 
     val bookmarks = data.bookmarks[uriKey].orEmpty()
     val pageBookmarked = bookmarks.any { it.page == currentPage }
 
-    Column(Modifier.fillMaxSize().background(c.readerBackground).statusBarsPadding().navigationBarsPadding()) {
+    // Tela acesa: conta o tempo desde o último toque (lido só em KeepScreenOn, sem recompor a tela toda).
+    val lastTouch = remember { mutableLongStateOf(System.currentTimeMillis()) }
+    KeepScreenOn(settings.screenOnMinutes, lastTouch)
+
+    Column(
+        Modifier.fillMaxSize().background(c.readerBackground).statusBarsPadding().navigationBarsPadding()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        val now = System.currentTimeMillis()
+                        if (now - lastTouch.longValue > 5_000L) lastTouch.longValue = now
+                    }
+                }
+            },
+    ) {
         // ---------- Barra do topo (compacta: 54dp) ----------
         Row(
             Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 10.dp),
@@ -766,5 +776,28 @@ private fun PagesArea(
                 }
             }
         }
+    }
+}
+
+/**
+ * Com um PDF aberto, mantém a tela acesa por [minutes] minutos desde o último toque;
+ * depois disso (ou com 0, "Sistema"), quem decide é o tempo de tela do Android.
+ */
+@Composable
+private fun KeepScreenOn(minutes: Int, lastTouch: MutableLongState) {
+    val window = LocalContext.current.findActivity()?.window
+    val touched = lastTouch.longValue
+    LaunchedEffect(minutes, touched, window) {
+        if (window == null) return@LaunchedEffect
+        if (minutes <= 0) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            return@LaunchedEffect
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        delay(minutes * 60_000L)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+    DisposableEffect(window) {
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
 }

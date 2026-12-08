@@ -284,7 +284,8 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
     /** Quadriláteros do texto entre dois pontos (para destacar/sublinhar/tachar). */
     suspend fun textQuads(i: Int, a: PtF, b: PtF): List<QuadF> = onDoc {
         val qs: Array<Quad>? = text(i).highlight(Point(a.x, a.y), Point(b.x, b.y))
-        qs.orEmpty().map { it.toQuadF() }
+        // Uma faixa contínua por linha (sem os vãos entre as palavras do texto justificado).
+        AnnotHit.mergeLineQuads(qs.orEmpty().map { it.toQuadF() })
     }
 
     suspend fun search(i: Int, needle: String): List<List<QuadF>> = onDoc {
@@ -709,7 +710,11 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
 
             val fs = r * when (label.length) { 1 -> 1.2f; 2 -> 0.95f; else -> 0.72f }
             val text = p.createAnnotation(PDFAnnotation.TYPE_FREE_TEXT)
-            text.setRect(Rect(cx - r * 1.5f, cy - fs * 0.66f, cx + r * 1.5f, cy + fs * 0.7f))
+            // Caixa posicionada para o número ficar no centro da bolinha: o MuPDF põe a linha
+            // de texto um pouco acima do meio da caixa (medido: 0,22 do tamanho da letra), e
+            // o "1" tem o desenho deslocado para a esquerda dentro da própria largura.
+            val ox = numberInkOffset(label) * fs
+            text.setRect(Rect(cx - r * 1.5f - ox, cy - fs * 0.44f, cx + r * 1.5f - ox, cy + fs * 0.92f))
             text.setContents(label)
             text.setDefaultAppearance("Helv", fs, if (isLight(color)) rgb(0xFF131A15) else floatArrayOf(1f, 1f, 1f))
             text.getObject().put("Q", doc.newInteger(1)) // centralizado
@@ -719,6 +724,23 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
             runCatching { restyleFont(text, "Helvetica-Bold") }
             p.update()
         }
+    }
+
+    /**
+     * Quanto o desenho dos algarismos fica fora do centro da largura deles, na
+     * Helvetica-Bold (em frações do tamanho da letra). Letras: 0 (são simétricas o bastante).
+     */
+    private fun numberInkOffset(label: String): Float {
+        if (label.isEmpty() || label.any { it !in '0'..'9' }) return 0f
+        // Começo e fim do desenho de cada algarismo (métricas da Helvetica-Bold; largura 556).
+        val ink = mapOf(
+            '0' to (32 to 524), '1' to (69 to 378), '2' to (26 to 511), '3' to (27 to 516), '4' to (27 to 526),
+            '5' to (27 to 516), '6' to (31 to 520), '7' to (25 to 528), '8' to (32 to 524), '9' to (30 to 522),
+        )
+        val total = 556f * label.length
+        val left = ink.getValue(label.first()).first.toFloat()
+        val right = 556f * (label.length - 1) + ink.getValue(label.last()).second
+        return ((left + right) / 2f - total / 2f) / 1000f
     }
 
     /** Maior número em sequência já colocado na página (0 se nenhum). */

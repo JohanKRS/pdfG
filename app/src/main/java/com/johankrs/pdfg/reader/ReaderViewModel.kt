@@ -469,7 +469,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             }
             e.addMarkup(page, kind, quads, color)
         }
-        clearPreview()
+        // A prévia some quando a página redesenhada chega (a tela cuida disso): sem piscar.
     }
 
     fun commitInk(page: Int, stroke: List<PtF>) {

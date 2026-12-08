@@ -187,6 +187,16 @@ object CrashLog {
             info.description?.takeIf { it.isNotBlank() }?.let { appendLine("Descrição: $it") }
             appendLine("Memória do app ao fechar: ${info.pss / 1024} MB (PSS), ${info.rss / 1024} MB (RSS)")
             appendLine("App estava na tela: ${if (visible) "sim" else "não"}")
+            // Android 12+: o "tombstone" diz em que biblioteca e função o erro nativo aconteceu.
+            if (info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE && Build.VERSION.SDK_INT >= 31) {
+                runCatching {
+                    info.traceInputStream?.use { input ->
+                        val bytes = input.readNBytesCompat(8 * 1024 * 1024)
+                        appendLine()
+                        append(Tombstone.summary(bytes))
+                    }
+                }.onFailure { appendLine("(não deu para ler os detalhes do erro nativo: ${it.javaClass.simpleName})") }
+            }
             if (info.reason == ApplicationExitInfo.REASON_ANR) {
                 runCatching {
                     info.traceInputStream?.bufferedReader()?.use { r ->
@@ -198,6 +208,18 @@ object CrashLog {
             }
         }
         writeReport(c, kind, details, at = info.timestamp)
+    }
+
+    /** Lê até [max] bytes (o tombstone pode trazer mapas de memória grandes). */
+    private fun java.io.InputStream.readNBytesCompat(max: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        while (out.size() < max) {
+            val n = read(buf, 0, minOf(buf.size, max - out.size()))
+            if (n < 0) break
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
     }
 
     /** Do trace de um ANR, só a pilha da linha principal ("main"). */

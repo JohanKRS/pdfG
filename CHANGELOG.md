@@ -15,6 +15,24 @@
 - Marcações presas ao texto (marca-texto normal, sublinhado, riscado) seguem só
   podendo ser apagadas: elas acompanham as linhas do texto.
 
+### Correções
+- Marca-texto, sublinhado e riscado agora fazem uma faixa contínua em cada linha.
+  Em texto justificado (espaços largos entre as palavras) a marca saía "picotada".
+- Setas, linhas, formas e marcações não piscam mais ao soltar o dedo: o desenho fica
+  na tela até a página com a anotação aparecer.
+- O número em sequência fica no centro da bolinha (antes ficava um pouco acima;
+  o "1" também ficava torto para a esquerda). Vale para os números novos.
+
+### Tela acesa
+- Saiu a opção "Tela sempre ligada". No lugar, em Ajustes, "Tela acesa": Sistema
+  (o tempo normal do Android), 10, 15 ou 20 minutos sem tocar na tela.
+
+### Diagnóstico
+- Quando o app fecha por um erro nativo (Android 12 ou mais novo), o relatório de erro
+  agora traz onde o erro aconteceu (biblioteca e função). Isso ajuda a achar a causa
+  dos fechamentos raros logo depois de salvar.
+- Nos testes automáticos, o verificador de memória do Android fica ligado para o app.
+
 ### Seleção precisa
 - Para selecionar, é preciso tocar no traço de verdade, e não no retângulo em volta.
   Uma linha curva não "ocupa" mais a área toda ao redor dela, e um quadrado ou
