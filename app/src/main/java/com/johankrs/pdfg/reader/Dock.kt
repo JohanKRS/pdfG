@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -73,55 +74,86 @@ fun Tool.icon(): ImageVector = when (this) {
 
 /**
  * Dock vertical à esquerda (D3, tela deitada): ferramentas, cores fixas em
- * grade 2x2 sob o marca-texto, negrito/itálico do texto, formas, apagar,
- * desfazer e refazer.
+ * grade 2x2 sob o marca-texto, negrito/itálico do texto, formas, espessura,
+ * apagar, desfazer e refazer.
+ *
+ * Tudo precisa caber sem rolar (pedido da Gisa): o tamanho dos botões se ajusta
+ * à altura da tela (de 40 a 30 dp) e, numa tela muito baixa, a barra vira duas colunas.
  */
 @Composable
 fun Dock(vm: ReaderViewModel, modifier: Modifier = Modifier) {
     val c = Pd.c
-    Column(
-        modifier
-            .width(52.dp)
-            .fillMaxHeight()
-            .clip(RoundedCornerShape(18.dp))
-            .background(c.surface)
-            .verticalScroll(rememberScrollState())
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        ToolItems(vm, horizontal = false)
+    BoxWithConstraints(modifier.fillMaxHeight()) {
+        // Uma coluna mede 13,75 botões + cores, divisórias, espaços e margens (~130 dp).
+        val fit = ((maxHeight - 136.dp) / 13.75f).coerceAtMost(40.dp)
+        val twoColumns = fit < 30.dp
+        val btn = if (twoColumns) 36.dp else fit
+        val shape = Modifier.fillMaxHeight().clip(RoundedCornerShape(18.dp)).background(c.surface)
+        if (twoColumns) {
+            Row(
+                shape.verticalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                DockColumn { ToolsTop(vm, horizontal = false, btn = btn) }
+                DockColumn { ToolsBottom(vm, horizontal = false, btn = btn) }
+            }
+        } else {
+            Column(
+                shape.width(52.dp).verticalScroll(rememberScrollState()).padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                ToolsTop(vm, horizontal = false, btn = btn)
+                DockDivider(horizontal = false)
+                ToolsBottom(vm, horizontal = false, btn = btn)
+            }
+        }
     }
+}
+
+@Composable
+private fun DockColumn(content: @Composable () -> Unit) {
+    Column(
+        Modifier.width(48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) { content() }
 }
 
 /**
  * Barra de ferramentas embaixo (D3, tela em pé): as mesmas ferramentas numa
- * linha, para a página usar a largura toda. Rola para o lado se não couber.
+ * linha, para a página usar a largura toda. Os botões encolhem um pouco para
+ * caber; só numa tela estreita (celular) a barra rola para o lado.
  */
 @Composable
 fun BottomToolbar(vm: ReaderViewModel, modifier: Modifier = Modifier) {
     val c = Pd.c
-    Row(
-        modifier
-            .fillMaxWidth()
-            .height(58.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(c.surface)
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        ToolItems(vm, horizontal = true)
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        // Uma linha mede 15 botões + cores, divisórias, espaços e margens (~170 dp).
+        val btn = ((maxWidth - 172.dp) / 15f).coerceIn(32.dp, 40.dp)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(c.surface)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            ToolsTop(vm, horizontal = true, btn = btn)
+            DockDivider(horizontal = true)
+            ToolsBottom(vm, horizontal = true, btn = btn)
+        }
     }
 }
 
+/** Seleção, marca-texto com as cores, caneta, sublinhar, riscar e texto. */
 @Composable
-private fun ToolItems(vm: ReaderViewModel, horizontal: Boolean) {
-    val c = Pd.c
+private fun ToolsTop(vm: ReaderViewModel, horizontal: Boolean, btn: Dp) {
     val data by AppStore.data.collectAsState()
     val tool = vm.tool
-    val btn = if (horizontal) 38.dp else 40.dp
     DockTool(vm, Tool.SELECT, btn, Modifier.rotate(-90f))
     DockTool(vm, Tool.HIGHLIGHT, btn)
     val usesHighlight = tool == null || tool == Tool.HIGHLIGHT || tool == Tool.SELECT
@@ -137,29 +169,64 @@ private fun ToolItems(vm: ReaderViewModel, horizontal: Boolean) {
     DockTool(vm, Tool.STRIKE, btn)
     DockDivider(horizontal)
     DockTool(vm, Tool.TEXT, btn)
-    DockLetter("N", "Negrito", vm.textBold, btn, bold = true) { vm.textBold = !vm.textBold }
-    DockLetter("I", "Itálico", vm.textItalic, btn, italic = true) { vm.textItalic = !vm.textItalic }
-    DockDivider(horizontal)
+    // Negrito e itálico lado a lado (na vertical, numa linha mais baixa).
+    val letterW = if (horizontal) btn else 22.dp
+    val letterH = if (horizontal) btn else btn * 0.75f
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        DockLetter("N", "Negrito", vm.textBold, letterW, letterH, bold = true) { vm.textBold = !vm.textBold }
+        DockLetter("I", "Itálico", vm.textItalic, letterW, letterH, italic = true) { vm.textItalic = !vm.textItalic }
+    }
+}
+
+/** Formas, espessura, apagar, desfazer e refazer. */
+@Composable
+private fun ToolsBottom(vm: ReaderViewModel, horizontal: Boolean, btn: Dp) {
+    val c = Pd.c
     DockTool(vm, Tool.ARROW, btn)
     DockTool(vm, Tool.RECT, btn)
     DockTool(vm, Tool.CIRCLE, btn)
-    if (tool?.hasWidth == true) {
-        listOf(1f, 2f, 4.5f).forEach { w ->
-            val sel = vm.strokeWidth == w
-            Box(
-                Modifier.size(32.dp).clip(CircleShape)
-                    .background(if (sel) c.raised else Color.Transparent)
-                    .clickable { vm.strokeWidth = w },
-                contentAlignment = Alignment.Center,
-            ) { Box(Modifier.size((4 + w * 2.5f).dp).clip(CircleShape).background(c.text)) }
-        }
-    }
+    StrokeWidthButton(vm, btn)
     DockDivider(horizontal)
     DockButton(Icons.Outlined.Delete, "Apagar selecionado", active = false, size = btn, enabled = vm.selection != null, tint = c.danger) {
         vm.deleteSelection()
     }
     DockButton(Icons.AutoMirrored.Filled.Undo, "Desfazer", active = false, size = btn, enabled = vm.canUndo) { vm.undo() }
     DockButton(Icons.AutoMirrored.Filled.Redo, "Refazer", active = false, size = btn, enabled = vm.canRedo) { vm.redo() }
+}
+
+private val STROKE_WIDTHS = listOf(1f, 2f, 4.5f)
+
+/** Espessura da caneta e das formas: um botão fixo (a barra não muda de tamanho) que abre as opções. */
+@Composable
+private fun StrokeWidthButton(vm: ReaderViewModel, btn: Dp) {
+    val c = Pd.c
+    val enabled = vm.tool?.hasWidth == true
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Box(
+            Modifier.size(btn).clip(RoundedCornerShape(12.dp))
+                .clickable(enabled = enabled, onClickLabel = "Espessura") { open = true }
+                .alpha(if (enabled) 1f else 0.35f),
+            contentAlignment = Alignment.Center,
+        ) { Box(Modifier.size((4 + vm.strokeWidth * 2.5f).dp).clip(CircleShape).background(c.text)) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Text(
+                "Espessura", style = MaterialTheme.typography.labelMedium, color = c.muted,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+            Row(Modifier.padding(horizontal = 8.dp)) {
+                STROKE_WIDTHS.forEach { w ->
+                    val sel = vm.strokeWidth == w
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape)
+                            .background(if (sel) c.raised else Color.Transparent)
+                            .clickable { vm.strokeWidth = w; open = false },
+                        contentAlignment = Alignment.Center,
+                    ) { Box(Modifier.size((4 + w * 2.5f).dp).clip(CircleShape).background(c.text)) }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -180,18 +247,21 @@ private fun DockButton(
             .alpha(if (enabled) 1f else 0.35f),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, description, tint = if (active) c.onPrimary else tint ?: c.text, modifier = iconModifier.size(22.dp))
+        Icon(
+            icon, description, tint = if (active) c.onPrimary else tint ?: c.text,
+            modifier = iconModifier.size((size * 0.55f).coerceIn(17.dp, 22.dp)),
+        )
     }
 }
 
 @Composable
 private fun DockLetter(
-    letter: String, description: String, active: Boolean, size: Dp,
+    letter: String, description: String, active: Boolean, width: Dp, height: Dp,
     bold: Boolean = false, italic: Boolean = false, onClick: () -> Unit,
 ) {
     val c = Pd.c
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(12.dp))
+        Modifier.size(width, height).clip(RoundedCornerShape(10.dp))
             .background(if (active) c.primary else Color.Transparent)
             .clickable(onClickLabel = description, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -202,7 +272,7 @@ private fun DockLetter(
             fontFamily = Bricolage,
             fontWeight = if (bold) FontWeight.ExtraBold else FontWeight.Bold,
             fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-            fontSize = 18.sp,
+            fontSize = if (height < 36.dp) 16.sp else 18.sp,
         )
     }
 }
@@ -224,7 +294,7 @@ private fun ColorGrid(palette: List<Long>, current: Long, onPick: (Long) -> Unit
     val plus: @Composable () -> Unit = {
         Box {
             Box(
-                Modifier.size(if (horizontal) 16.dp else 20.dp).clip(CircleShape).background(Pd.c.raised).clickable { more = true },
+                Modifier.size(if (horizontal) 16.dp else 18.dp).clip(CircleShape).background(Pd.c.raised).clickable { more = true },
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Filled.Add, "Mais cores", tint = Pd.c.text, modifier = Modifier.size(if (horizontal) 12.dp else 14.dp)) }
             DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
@@ -255,10 +325,10 @@ private fun ColorGrid(palette: List<Long>, current: Long, onPick: (Long) -> Unit
             }
         }
     } else {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             palette.take(4).chunked(2).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    row.forEach { col -> ColorDot(col, selected = col == current, size = 16) { onPick(col) } }
+                    row.forEach { col -> ColorDot(col, selected = col == current, size = 14) { onPick(col) } }
                 }
             }
             plus()

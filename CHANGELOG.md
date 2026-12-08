@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.5.0] - 2026-12-08
+
+### Barra de ferramentas sem rolar
+- Com o tablet deitado, todas as ferramentas da barra da esquerda aparecem de uma vez,
+  até o Desfazer e o Refazer. Os botões se ajustam à altura da tela; numa tela muito baixa,
+  a barra vira duas colunas.
+- Negrito e itálico ficam lado a lado, e a espessura da caneta e das formas virou um botão só
+  (toque nele para escolher). Assim a barra não muda de tamanho ao trocar de ferramenta.
+- Com o tablet em pé, a barra de baixo também encolhe um pouco para caber sem rolar.
+
+### Novo: abrir PDFs com o pedefe
+- Ajustes → "Abrir PDFs com o pedefe": mostra se o pedefe já é o app padrão para PDFs.
+  Se não for, o botão leva até a escolha do Android (escolha o pedefe e depois "Sempre").
+  Se outro app estiver como padrão, o cartão explica como tirá-lo e abre os ajustes dele.
+
+### Celular
+- O botão de abrir PDF do topo da biblioteca virou só "+" (o texto era cortado) e as abas
+  ficaram mais juntas.
+
 ## [0.4.0] - 2026-12-08
 
 ### Importante: desinstale a versão anterior uma vez

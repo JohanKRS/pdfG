@@ -163,10 +163,11 @@ fun SettingsScreen(onBack: () -> Unit) {
                 val backup: @Composable () -> Unit = { PdCard(Modifier.fillMaxWidth()) { BackupSection() } }
                 val shortcuts: @Composable () -> Unit = { ShortcutsCard(s, columns = if (medium) 2 else 1) { captureFor = it } }
                 val diag: @Composable () -> Unit = { DiagnosticsCard() }
+                val defaultApp: @Composable () -> Unit = { DefaultAppCard() }
 
                 when {
                     wide -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        CardColumn(Modifier.weight(1f)) { autosave(); screen(); stylus(); appearance() }
+                        CardColumn(Modifier.weight(1f)) { defaultApp(); autosave(); screen(); stylus(); appearance() }
                         CardColumn(Modifier.weight(1f)) { backup(); colors() }
                         CardColumn(Modifier.weight(1f)) { shortcuts(); diag() }
                     }
@@ -175,7 +176,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                             Box(Modifier.weight(1f).fillMaxHeight()) { autosave() }
                             Box(Modifier.weight(1f).fillMaxHeight()) { screen() }
                         }
-                        appearance(); backup()
+                        defaultApp(); appearance(); backup()
                         Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             Box(Modifier.weight(1f).fillMaxHeight()) { colors() }
                             Box(Modifier.weight(1f).fillMaxHeight()) { stylus() }
@@ -183,7 +184,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                         shortcuts(); diag()
                     }
                     else -> CardColumn(Modifier.fillMaxWidth()) {
-                        autosave(); screen(); appearance(); backup(); colors(); stylus(); shortcuts(); diag()
+                        defaultApp(); autosave(); screen(); appearance(); backup(); colors(); stylus(); shortcuts(); diag()
                     }
                 }
             }

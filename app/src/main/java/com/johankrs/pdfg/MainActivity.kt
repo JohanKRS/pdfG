@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.johankrs.pdfg.settings.DefaultPdfApp
 import com.johankrs.pdfg.diag.CrashReportPrompt
 import com.johankrs.pdfg.library.LibraryScreen
 import com.johankrs.pdfg.reader.ReaderScreen
@@ -56,6 +57,11 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
         val uri = intent.data ?: return
+        // PDF de teste de Ajustes → "Abrir PDFs com o pedefe": só avisa se deu certo.
+        if (DefaultPdfApp.isSample(this, uri)) {
+            DefaultPdfApp.onSampleOpened(this)
+            return
+        }
         runCatching {
             contentResolver.takePersistableUriPermission(
                 uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
