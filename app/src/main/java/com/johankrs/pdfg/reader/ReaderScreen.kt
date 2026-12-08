@@ -12,6 +12,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -125,6 +128,7 @@ import com.johankrs.pdfg.ui.PdButtonStyle
 import com.johankrs.pdfg.ui.PdCircleButton
 import com.johankrs.pdfg.ui.pdFieldColors
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
@@ -731,6 +735,8 @@ private fun PagesArea(
     val scope = rememberCoroutineScope()
     // Página encaixada na altura pelo toque duplo (null = largura ou zoom livre).
     var fitHeightPage by remember { mutableStateOf<Int?>(null) }
+    // Animação do toque duplo em andamento (a pinça cancela).
+    val zoomJob = remember { arrayOfNulls<Job>(1) }
     BoxWithConstraints(
         Modifier.fillMaxSize()
             // Gesto com dois dedos: zoom + rolagem (funciona com qualquer ferramenta ativa).
@@ -740,6 +746,7 @@ private fun PagesArea(
                     do {
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
                         if (ev.changes.count { it.pressed } >= 2) {
+                            zoomJob[0]?.cancel()
                             val z = ev.calculateZoom()
                             val pan = ev.calculatePan()
                             val cen = ev.calculateCentroid(useCurrent = true)
@@ -785,26 +792,55 @@ private fun PagesArea(
             hScroll.scrollTo(((w - viewportW) / 2f).roundToInt().coerceAtLeast(0))
         }
 
+        val spacing = with(density) { 10.dp.toPx() }
+        fun widthAt(z: Float) = (baseW * z).coerceAtLeast(100f)
+        fun itemH(i: Int, z: Float) = vm.pages.getOrNull(i)?.let { it.h * widthAt(z) / it.w } ?: 0f
+
+        /** Pede à lista a posição em que a página [p] fica com o topo em [top] (px, a partir do topo da área). */
+        fun place(p: Int, top: Float, z: Float) {
+            var i = p
+            var off = topPad - top
+            // Topo abaixo do começo da tela: conta a partir das páginas de cima.
+            while (off < 0f && i > 0) {
+                i--
+                off += itemH(i, z) + spacing
+            }
+            listState.requestScrollToItem(i, off.roundToInt().coerceAtLeast(0))
+        }
+
         // Toque duplo sem ferramenta: primeiro a página na largura da tela, depois a
         // página tocada inteira na altura (só ela, não o documento todo), e assim alternando.
+        // A troca é animada: rápida, mas suave.
         val onDoubleTap: (Int, Offset) -> Unit = { p, o ->
-            if (p in vm.pages.indices) {
-                val toHeight = fitHeightPage != p && kotlin.math.abs(zoom - 1f) < 0.02f
-                val nz = if (toHeight) heightZoom(p) else 1f
-                val off = if (toHeight) 0 else {
-                    // Na largura: o ponto tocado fica embaixo do dedo.
-                    val info = listState.layoutInfo
-                    val item = info.visibleItemsInfo.firstOrNull { it.index == p }
-                    if (item == null) 0 else {
-                        val cy = item.offset - info.viewportStartOffset + o.y
-                        val newY = o.y * (baseW * nz).coerceAtLeast(100f) / pageW
-                        (newY - cy + topPad).roundToInt().coerceAtLeast(0)
-                    }
-                }
+            val info = listState.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull { it.index == p }
+            if (p in vm.pages.indices && item != null) {
+                val z0 = zoomState.value
+                val toHeight = fitHeightPage != p && kotlin.math.abs(z0 - 1f) < 0.02f
+                val z1 = if (toHeight) heightZoom(p) else 1f
+                val w0 = widthAt(z0)
+                val top0 = (item.offset - info.viewportStartOffset).toFloat()
+                // Na largura, o ponto tocado fica parado embaixo do dedo durante todo o zoom;
+                // na altura, a página desliza até ficar inteira no meio da tela.
+                fun topFor(z: Float, e: Float) =
+                    if (toHeight) top0 + ((viewportH - itemH(p, z1)) / 2f - top0) * e
+                    else top0 + o.y - o.y * widthAt(z) / w0
+                val h0 = hScroll.value.toFloat()
+                val h1 = ((widthAt(z1) + 2 * sidePad - viewportW) / 2f).coerceAtLeast(0f)
                 fitHeightPage = if (toHeight) p else null
-                onZoom(nz)
-                listState.requestScrollToItem(p, off)
-                centerHorizontally(nz)
+                zoomJob[0]?.cancel()
+                zoomJob[0] = scope.launch {
+                    Animatable(0f).animateTo(1f, tween(DOUBLE_TAP_ZOOM_MS, easing = FastOutSlowInEasing)) {
+                        val e = value
+                        val z = z0 + (z1 - z0) * e
+                        onZoom(z)
+                        place(p, topFor(z, e), z)
+                        hScroll.dispatchRawDelta(h0 + (h1 - h0) * e - hScroll.value)
+                    }
+                    // A largura final só vale depois de medida: acerta a rolagem lateral.
+                    withFrameNanos {}
+                    hScroll.scrollTo(h1.roundToInt())
+                }
             }
         }
         // Girou a tela (ou abriu o painel ao lado) com a página encaixada na altura:
@@ -832,6 +868,9 @@ private fun PagesArea(
         }
     }
 }
+
+/** Duração da animação do toque duplo (largura ⇄ altura). */
+private const val DOUBLE_TAP_ZOOM_MS = 280
 
 /**
  * Com um PDF aberto, mantém a tela acesa por [minutes] minutos desde o último toque;

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.2] - 2026-12-08
+
+### Toque duplo animado
+- A troca entre "página na largura" e "página inteira na altura" agora é animada,
+  rápida e suave (menos de um terço de segundo), em vez de pular de uma vez.
+- Indo para a largura, o ponto tocado fica parado embaixo do dedo durante o zoom.
+  Indo para a altura, a página desliza até ficar inteira no meio da tela.
+- Começar uma pinça (dois dedos) durante a animação interrompe na hora.
+
 ## [0.7.1] - 2026-12-08
 
 ### Mudar o tamanho sem deformar
