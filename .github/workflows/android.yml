@@ -176,8 +176,10 @@ jobs:
           VERSION_NAME: ${{ needs.build.outputs.version }}
         run: |
           TAG="v${VERSION_NAME}"
+          # Sempre release normal (não pré-release): o Obtainium do tablet só pega releases normais.
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG já existe; nada a publicar."
+            echo "Release $TAG já existe; só confirmo que é release normal e a mais recente."
+            gh release edit "$TAG" --prerelease=false --latest
             exit 0
           fi
           awk -v v="$VERSION_NAME" '
@@ -185,7 +187,5 @@ jobs:
             /^## \[/ && p {exit}
             p {print}
           ' CHANGELOG.md > notes.md
-          PRE=""
-          if [ "${GITHUB_REF_NAME}" != "main" ]; then PRE="--prerelease"; fi
           gh release create "$TAG" "out/pedefe-${VERSION_NAME}.apk" \
-            --target "$GITHUB_SHA" --title "pedefe ${VERSION_NAME}" --notes-file notes.md $PRE
+            --target "$GITHUB_SHA" --title "pedefe ${VERSION_NAME}" --notes-file notes.md --latest
