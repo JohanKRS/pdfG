@@ -1,0 +1,140 @@
+# Changelog
+
+## [0.5.0] - 2026-12-08
+
+### Fonte nova: Figtree
+- A fonte do app agora é a Figtree, escolhida pela Gisa: continua grossa, mas com o traço
+  uniforme, sem as junções finas ("tornozelos") da Bricolage. O conteúdo dos PDFs não muda.
+
+### Barra de ferramentas sem rolar
+- Com o tablet deitado, todas as ferramentas da barra da esquerda aparecem de uma vez,
+  até o Desfazer e o Refazer. Os botões se ajustam à altura da tela; numa tela muito baixa,
+  a barra vira duas colunas.
+- Negrito e itálico ficam lado a lado, e a espessura da caneta e das formas virou um botão só
+  (toque nele para escolher). Assim a barra não muda de tamanho ao trocar de ferramenta.
+- Com o tablet em pé, a barra de baixo também encolhe um pouco para caber sem rolar.
+
+### Novo: abrir PDFs com o pedefe
+- Ajustes → "Abrir PDFs com o pedefe": mostra se o pedefe já é o app padrão para PDFs.
+  Se não for, o botão leva até a escolha do Android (escolha o pedefe e depois "Sempre").
+  Se outro app estiver como padrão, o cartão explica como tirá-lo e abre os ajustes dele.
+
+### Celular
+- O botão de abrir PDF do topo da biblioteca virou só "+" (o texto era cortado) e as abas
+  ficaram mais juntas.
+
+## [0.4.0] - 2026-12-08
+
+### Importante: desinstale a versão anterior uma vez
+- O APK agora é assinado com uma chave nova, guardada só nos segredos do GitHub
+  (a antiga ficava visível no repositório, que é público).
+- Por isso, antes de instalar esta versão, desinstale o pedefe do tablet. Os PDFs e as anotações
+  salvas neles não são afetados. Recentes, marcadores e ajustes voltam com "Restaurar backup",
+  se o backup estava ligado.
+
+### Correção importante: marcações que sumiam ao salvar de novo
+- Até a 0.3.0, quando o mesmo PDF era salvo mais de uma vez sem ser fechado (o salvamento
+  automático faz isso a cada poucos minutos), cada gravação apagava a anterior no arquivo:
+  marcações feitas antes podiam sumir e páginas inseridas podiam desaparecer.
+  Agora cada gravação guarda tudo o que foi feito.
+- Por causa disso, depois de salvar o "Desfazer" recomeça do zero. Uma marcação já salva
+  continua podendo ser apagada: toque nela com "Selecionar" e use "Apagar".
+- O backup .zip das versões anteriores podia sair corrompido e não restaurar.
+  Depois de atualizar, faça um backup novo em Ajustes → Backup → "Fazer backup agora".
+
+### Novo: layout para tablet em pé
+- Com o tablet em pé, as ferramentas ficam numa barra embaixo e a página usa a largura toda.
+- A busca e os marcadores abrem numa folha que sobe de baixo, com abas e setas de anterior/próximo.
+- Biblioteca e Ajustes se ajeitam à tela em pé e ao celular. Nos Ajustes, o tema e o ícone ficam juntos em "Aparência".
+
+### Mais leve e mais rápido
+- O APK de release agora é otimizado pelo R8: tira o código que o app não usa e otimiza o resto.
+  O APK fica bem menor e o app carrega muito menos código na memória.
+- Os testes automáticos no emulador agora rodam sobre esse mesmo APK otimizado.
+
+### Novo: relatório de erros
+- Se o app fechar sozinho, na abertura seguinte ele oferece enviar um relatório (WhatsApp, e-mail…).
+  Ele cobre também erros no motor de PDF, falta de memória e travamentos (Android 11 ou mais novo).
+- O relatório tem só informações técnicas e os nomes dos PDFs abertos, nada do conteúdo.
+- Ajustes → Relatórios de erro: reenviar o último relatório ou enviar um diagnóstico.
+
+### Estabilidade
+- Quando o tablet avisa que a memória está acabando, o app libera as imagens das páginas
+  e o cache do PDF, em vez de arriscar ser fechado.
+- Uma falha nos testes automáticos agora sempre impede a publicação da release.
+
+## [0.3.0] - 2026-12-08
+
+### Novo visual (layout D3 aprovado)
+- Todas as telas no layout D3, com letra grossa e legível (fonte Bricolage Grotesque).
+- Dois temas: **Escuro** (Contraste, laranja) e **Claro** (Selva, claro com detalhes em verde).
+  Escolha em Ajustes → Tema; o padrão acompanha o tema do tablet.
+- Biblioteca: cartão "Continuar lendo" com miniatura da página e progresso, lista de recentes com
+  número de páginas e porcentagem lida, e aba de Marcadores com os marcadores de todos os PDFs.
+- Leitor: barra do topo compacta para a página ganhar espaço; ferramentas numa barra vertical à
+  esquerda, com as 4 cores fixas em grade logo abaixo do marca-texto e os botões N e I do texto;
+  painel à direita com a busca e os marcadores.
+- Ajustes em cartões: salvar sozinho, tela sempre ligada, tema, desenhar só com a caneta, backup,
+  cores fixas, atalhos (com as teclas desenhadas) e ícone do app.
+
+### Novo
+- Toque no número da página (no topo do leitor) para ir direto a qualquer página.
+- A busca mostra o trecho do texto onde a palavra aparece em cada resultado.
+
+### Estabilidade
+- Ao fechar um PDF, o app termina de salvar e de gerar a miniatura antes de liberar a memória,
+  e qualquer tarefa atrasada é recusada com segurança em vez de derrubar o app.
+
+## [0.2.0] - 2026-12-08
+
+### Novo: backup automático
+- O backup é um arquivo .zip com os PDFs (e as anotações), bookmarks, recentes, cores e atalhos.
+- Você escolhe onde ele fica pelo seletor do próprio Android, por exemplo numa pasta do Google Drive,
+  e o app lembra e grava sempre ali. Não precisa configurar nada no Google.
+- Automático a cada 1, 3, 6, 12 ou 24 horas, só quando algo mudou. O Google Drive guarda as versões anteriores do arquivo.
+- Botão "Fazer backup agora" e status do último backup nas configurações.
+- Restaurar: escolha o arquivo de backup, marque os PDFs e a pasta do tablet; os bookmarks voltam junto.
+
+### Novo: ícone "Pilha"
+- Ícone novo do app (pe/de/fe empilhado).
+- Dá para escolher a cor do ícone em Configurações → Ícone do app.
+
+### Testes
+- Novos testes automáticos: salvar no arquivo original e reabrir, e gerar o backup e ler o PDF de dentro dele.
+
+## [0.1.1] - 2026-12-08
+
+### Mudanças
+- O app agora se chama **pedefe** (nome na tela inicial do tablet e nas releases).
+- A Release só é publicada depois que os testes automáticos passam num emulador Android:
+  todas as anotações, desfazer/refazer, página em branco, busca, salvar e reabrir,
+  e um PDF de 600 páginas.
+- APK menor (só para tablets ARM, que são praticamente todos).
+- O app apaga sozinho as cópias locais de PDFs que saíram da lista de recentes, liberando espaço.
+- Proteção extra no salvamento: se a cópia local sumir, o app grava a versão completa em vez de só as mudanças.
+
+## [0.1.0] - 2026-12-08
+
+Primeira versão para teste.
+
+### Leitura
+- Abrir PDFs pelo app ou direto do gerenciador de arquivos; lista de recentes que lembra a última página.
+- Rolagem contínua, zoom com dois dedos (que também rola a página com qualquer ferramenta ativa).
+- Teclado físico: setas, Page Up/Down, espaço, Home/End rolam o documento; ←/→ trocam de página.
+- Procurar texto no documento, com navegação entre os resultados.
+- Bookmarks por página, com nome opcional.
+- Tela sempre ligada enquanto um PDF está aberto (pode desligar nas configurações).
+
+### Edição (anotações padrão do PDF, visíveis em qualquer leitor)
+- Destaque (highlight) com cores fixas configuráveis.
+- Sublinhar e tachar texto.
+- Caneta para desenho livre, com 3 espessuras; opção "desenhar só com a caneta" (o dedo rola).
+- Caixa de texto com negrito, itálico, tamanho e cor.
+- Formas: seta, quadrado e círculo.
+- Selecionar uma anotação e apagar; desfazer e refazer.
+- Inserir página em branco.
+
+### Segurança dos dados
+- Salvamento automático a cada 3 minutos (configurável) e ao sair do app.
+- Salvamento incremental, rápido mesmo em PDFs grandes; o original só é sobrescrito com a versão completa.
+- Atalhos de teclado configuráveis (ex.: H liga/desliga o destaque).

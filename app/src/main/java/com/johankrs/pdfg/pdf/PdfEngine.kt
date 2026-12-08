@@ -1,0 +1,420 @@
+package com.johankrs.pdfg.pdf
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import com.artifex.mupdf.fitz.Buffer
+import com.artifex.mupdf.fitz.Cookie
+import com.artifex.mupdf.fitz.Document
+import com.artifex.mupdf.fitz.Matrix
+import com.artifex.mupdf.fitz.PDFAnnotation
+import com.artifex.mupdf.fitz.PDFDocument
+import com.artifex.mupdf.fitz.PDFPage
+import com.artifex.mupdf.fitz.Point
+import com.artifex.mupdf.fitz.Quad
+import com.artifex.mupdf.fitz.Rect
+import com.artifex.mupdf.fitz.StructuredText
+import com.artifex.mupdf.fitz.android.AndroidDrawDevice
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** Geometria de uma página no espaço do MuPDF (pontos, y para baixo). */
+data class PageGeom(val x0: Float, val y0: Float, val w: Float, val h: Float)
+
+data class PtF(val x: Float, val y: Float)
+
+/** Quadrilátero de texto, em pontos da página. */
+data class QuadF(
+    val ulx: Float, val uly: Float, val urx: Float, val ury: Float,
+    val llx: Float, val lly: Float, val lrx: Float, val lry: Float,
+) {
+    val left get() = min(min(ulx, llx), min(urx, lrx))
+    val right get() = max(max(ulx, llx), max(urx, lrx))
+    val top get() = min(min(uly, ury), min(lly, lry))
+    val bottom get() = max(max(uly, ury), max(lly, lry))
+
+    companion object {
+        fun fromRect(x0: Float, y0: Float, x1: Float, y1: Float) = QuadF(x0, y0, x1, y0, x0, y1, x1, y1)
+    }
+}
+
+data class RectF(val x0: Float, val y0: Float, val x1: Float, val y1: Float) {
+    fun contains(p: PtF, slop: Float = 0f) =
+        p.x >= x0 - slop && p.x <= x1 + slop && p.y >= y0 - slop && p.y <= y1 + slop
+    val area get() = (x1 - x0) * (y1 - y0)
+}
+
+data class AnnotInfo(val index: Int, val type: Int, val bounds: RectF)
+
+enum class MarkupKind { HIGHLIGHT, UNDERLINE, STRIKE }
+enum class ShapeKind { RECT, CIRCLE, ARROW }
+
+/**
+ * Envolve o MuPDF. TODAS as chamadas ao MuPDF passam por uma única thread
+ * dedicada ([dispatcher]); isso evita os problemas clássicos de concorrência
+ * com bibliotecas nativas e é a base da estabilidade do app.
+ */
+class PdfEngine private constructor(private var doc: PDFDocument, private val workFile: File) {
+
+    companion object {
+        val dispatcher = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "mupdf").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
+
+        /** Tipos que o usuário pode selecionar/apagar. */
+        val SELECTABLE = setOf(
+            PDFAnnotation.TYPE_TEXT, PDFAnnotation.TYPE_FREE_TEXT, PDFAnnotation.TYPE_LINE,
+            PDFAnnotation.TYPE_SQUARE, PDFAnnotation.TYPE_CIRCLE, PDFAnnotation.TYPE_POLYGON,
+            PDFAnnotation.TYPE_POLY_LINE, PDFAnnotation.TYPE_HIGHLIGHT, PDFAnnotation.TYPE_UNDERLINE,
+            PDFAnnotation.TYPE_SQUIGGLY, PDFAnnotation.TYPE_STRIKE_OUT, PDFAnnotation.TYPE_STAMP,
+            PDFAnnotation.TYPE_INK,
+        )
+
+        suspend fun open(file: File): PdfEngine = withContext(dispatcher) {
+            val d = Document.openDocument(file.absolutePath)
+            val pdf = d as? PDFDocument ?: run {
+                d.destroy(); throw IOException("O arquivo não é um PDF válido.")
+            }
+            if (pdf.needsPassword()) {
+                pdf.destroy(); throw IOException("PDF protegido por senha não é suportado.")
+            }
+            pdf.enableJournal()
+            PdfEngine(pdf, file)
+        }
+
+        private fun rgb(argb: Long): FloatArray = floatArrayOf(
+            ((argb shr 16) and 0xFF) / 255f, ((argb shr 8) and 0xFF) / 255f, (argb and 0xFF) / 255f,
+        )
+    }
+
+    // Caches pequenos (LRU): PDFs enormes não podem manter todas as páginas na memória.
+    @Volatile private var closed = false
+
+    /** Roda [block] na thread do MuPDF, recusando se o documento já foi fechado. */
+    private suspend fun <T> onDoc(block: suspend CoroutineScope.() -> T): T = withContext(dispatcher) {
+        if (closed) throw IllegalStateException("O documento já foi fechado")
+        block()
+    }
+
+    private val pages = object : LinkedHashMap<Int, PDFPage>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, PDFPage>): Boolean {
+            if (size <= 12) return false
+            texts.remove(eldest.key)?.let { runCatching { it.destroy() } }
+            runCatching { eldest.value.destroy() }
+            return true
+        }
+    }
+    private val texts = object : LinkedHashMap<Int, StructuredText>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, StructuredText>): Boolean {
+            if (size <= 4) return false
+            runCatching { eldest.value.destroy() }
+            return true
+        }
+    }
+
+    private fun page(i: Int): PDFPage = pages.getOrPut(i) { doc.loadPage(i) as PDFPage }
+
+    private fun text(i: Int): StructuredText = texts.getOrPut(i) { page(i).toStructuredText() }
+
+    /** Descarta páginas em cache (após desfazer/refazer ou inserir página). */
+    private fun dropCaches() {
+        texts.values.forEach { runCatching { it.destroy() } }
+        texts.clear()
+        pages.values.forEach { runCatching { it.destroy() } }
+        pages.clear()
+    }
+
+    /** Pouca memória no aparelho: solta páginas e textos em cache (são recarregados quando preciso). */
+    suspend fun trimMemory() = onDoc { dropCaches() }
+
+    /** Executa uma alteração como uma operação do histórico (desfazível). */
+    private inline fun <T> operation(name: String, block: () -> T): T {
+        doc.beginOperation(name)
+        try {
+            val r = block()
+            doc.endOperation()
+            return r
+        } catch (t: Throwable) {
+            runCatching { doc.abandonOperation() }
+            throw t
+        }
+    }
+
+    suspend fun pageGeoms(): List<PageGeom> = onDoc {
+        val n = doc.countPages()
+        (0 until n).map { i ->
+            // Só lê o tamanho: não guarda a página em cache (rápido mesmo com milhares de páginas).
+            val cached = pages[i]
+            val p = cached ?: doc.loadPage(i)
+            val b = p.bounds
+            if (cached == null) runCatching { p.destroy() }
+            PageGeom(b.x0, b.y0, max(1f, b.x1 - b.x0), max(1f, b.y1 - b.y0))
+        }
+    }
+
+    suspend fun render(i: Int, widthPx: Int): Bitmap = onDoc {
+        val p = page(i)
+        val b = p.bounds
+        val pw = max(1f, b.x1 - b.x0)
+        val ph = max(1f, b.y1 - b.y0)
+        val scale = widthPx / pw
+        val w = max(1, widthPx)
+        val h = max(1, (ph * scale).roundToInt())
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Color.WHITE)
+        val ctm = Matrix(scale, 0f, 0f, scale, -b.x0 * scale, -b.y0 * scale)
+        val dev = AndroidDrawDevice(bmp, 0, 0, 0, 0, w, h)
+        try {
+            p.run(dev, ctm, null as Cookie?)
+            dev.close()
+        } finally {
+            dev.destroy()
+        }
+        bmp
+    }
+
+    /** Quadriláteros do texto entre dois pontos (para destacar/sublinhar/tachar). */
+    suspend fun textQuads(i: Int, a: PtF, b: PtF): List<QuadF> = onDoc {
+        val qs: Array<Quad>? = text(i).highlight(Point(a.x, a.y), Point(b.x, b.y))
+        qs.orEmpty().map { it.toQuadF() }
+    }
+
+    suspend fun search(i: Int, needle: String): List<List<QuadF>> = onDoc {
+        val hits: Array<Array<Quad>>? = page(i).search(needle)
+        hits.orEmpty().map { hit -> hit.map { it.toQuadF() } }
+    }
+
+    /** Busca com um trecho da linha de cada resultado (para a lista do painel). */
+    suspend fun searchWithSnippets(i: Int, needle: String): List<Pair<List<QuadF>, String>> = onDoc {
+        val p = page(i)
+        val hits: Array<Array<Quad>>? = p.search(needle)
+        if (hits.isNullOrEmpty()) return@onDoc emptyList()
+        val b = p.bounds
+        val st = text(i)
+        hits.map { hit ->
+            val qs = hit.map { it.toQuadF() }
+            val top = qs.minOf { it.top }
+            val bottom = qs.maxOf { it.bottom }
+            val mid = (top + bottom) / 2f
+            val line = runCatching { st.copy(Point(b.x0, mid), Point(b.x1, mid)) }.getOrNull().orEmpty()
+            qs to line.replace('\n', ' ').trim()
+        }
+    }
+
+    private fun Quad.toQuadF() = QuadF(ul_x, ul_y, ur_x, ur_y, ll_x, ll_y, lr_x, lr_y)
+    private fun QuadF.toQuad() = Quad(ulx, uly, urx, ury, llx, lly, lrx, lry)
+
+    suspend fun annotations(i: Int): List<AnnotInfo> = onDoc {
+        val list: Array<PDFAnnotation>? = page(i).annotations
+        list.orEmpty().mapIndexedNotNull { idx, a ->
+            val t = a.type
+            if (t !in SELECTABLE) null
+            else {
+                val r = a.bounds
+                AnnotInfo(idx, t, RectF(r.x0, r.y0, r.x1, r.y1))
+            }
+        }
+    }
+
+    suspend fun deleteAnnotation(i: Int, index: Int) = onDoc {
+        operation("Apagar") {
+            val p = page(i)
+            val list: Array<PDFAnnotation> = p.annotations ?: return@operation
+            if (index in list.indices) p.deleteAnnotation(list[index])
+            p.update()
+        }
+    }
+
+    suspend fun addMarkup(i: Int, kind: MarkupKind, quads: List<QuadF>, color: Long) = onDoc {
+        if (quads.isEmpty()) return@onDoc
+        operation("Marcação") {
+            val p = page(i)
+            val type = when (kind) {
+                MarkupKind.HIGHLIGHT -> PDFAnnotation.TYPE_HIGHLIGHT
+                MarkupKind.UNDERLINE -> PDFAnnotation.TYPE_UNDERLINE
+                MarkupKind.STRIKE -> PDFAnnotation.TYPE_STRIKE_OUT
+            }
+            val a = p.createAnnotation(type)
+            a.setQuadPoints(quads.map { it.toQuad() }.toTypedArray())
+            a.setColor(rgb(color))
+            a.update()
+            p.update()
+        }
+    }
+
+    suspend fun addInk(i: Int, stroke: List<PtF>, color: Long, width: Float) = onDoc {
+        if (stroke.isEmpty()) return@onDoc
+        operation("Caneta") {
+            val p = page(i)
+            val a = p.createAnnotation(PDFAnnotation.TYPE_INK)
+            val pts = if (stroke.size == 1) listOf(stroke[0], PtF(stroke[0].x + 0.1f, stroke[0].y + 0.1f)) else stroke
+            a.setInkList(arrayOf(pts.map { Point(it.x, it.y) }.toTypedArray()))
+            a.setColor(rgb(color))
+            a.setBorderWidth(width)
+            a.update()
+            p.update()
+        }
+    }
+
+    suspend fun addShape(i: Int, kind: ShapeKind, a: PtF, b: PtF, color: Long, width: Float) = onDoc {
+        operation("Forma") {
+            val p = page(i)
+            when (kind) {
+                ShapeKind.ARROW -> {
+                    val an = p.createAnnotation(PDFAnnotation.TYPE_LINE)
+                    an.setLine(Point(a.x, a.y), Point(b.x, b.y))
+                    an.setLineEndingStyles(PDFAnnotation.LINE_ENDING_NONE, PDFAnnotation.LINE_ENDING_OPEN_ARROW)
+                    an.setColor(rgb(color))
+                    an.setBorderWidth(width)
+                    an.update()
+                }
+                ShapeKind.RECT, ShapeKind.CIRCLE -> {
+                    val an = p.createAnnotation(
+                        if (kind == ShapeKind.RECT) PDFAnnotation.TYPE_SQUARE else PDFAnnotation.TYPE_CIRCLE
+                    )
+                    an.setRect(Rect(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)))
+                    an.setColor(rgb(color))
+                    an.setBorderWidth(width)
+                    an.update()
+                }
+            }
+            p.update()
+        }
+    }
+
+    /**
+     * Caixa de texto (anotação FreeText). Negrito/itálico usam as fontes padrão
+     * do PDF (Helvetica-Bold / -Oblique / -BoldOblique), que todo leitor tem.
+     */
+    suspend fun addText(
+        i: Int, rect: RectF, text: String, size: Float, color: Long, bold: Boolean, italic: Boolean,
+    ) = onDoc {
+        operation("Texto") {
+            val p = page(i)
+            val a = p.createAnnotation(PDFAnnotation.TYPE_FREE_TEXT)
+            a.setRect(Rect(rect.x0, rect.y0, rect.x1, rect.y1))
+            a.setContents(text)
+            a.setDefaultAppearance("Helv", size, rgb(color))
+            a.setBorderWidth(0f)
+            a.update()
+            if (bold || italic) {
+                val base = when {
+                    bold && italic -> "Helvetica-BoldOblique"
+                    bold -> "Helvetica-Bold"
+                    else -> "Helvetica-Oblique"
+                }
+                runCatching { restyleFont(a, base) }
+            }
+            p.update()
+        }
+    }
+
+    /** Troca a fonte usada na aparência já gerada pela variante negrito/itálico. */
+    private fun restyleFont(a: PDFAnnotation, baseFont: String) {
+        val fonts = a.getObject().get("AP").get("N").get("Resources").get("Font")
+        if (fonts.isNull) return
+        val f = fonts.get("Helv")
+        if (f.isNull) return
+        f.put("BaseFont", doc.newName(baseFont))
+        // Sem /Widths, o leitor usa a largura real de cada letra da fonte em negrito.
+        f.delete("Widths")
+        f.delete("FirstChar")
+        f.delete("LastChar")
+    }
+
+    /** Fonte usada na aparência de uma anotação de texto (para testes automáticos). */
+    suspend fun freeTextFont(i: Int, index: Int): String? = onDoc {
+        val a = page(i).annotations?.getOrNull(index) ?: return@onDoc null
+        runCatching {
+            a.getObject().get("AP").get("N").get("Resources").get("Font").get("Helv").get("BaseFont").asName()
+        }.getOrNull()
+    }
+
+    suspend fun insertBlankPage(after: Int) = onDoc {
+        val n = doc.countPages()
+        val ref = if (n > 0) page(after.coerceIn(0, n - 1)).bounds else Rect(0f, 0f, 595f, 842f)
+        val w = max(1f, ref.x1 - ref.x0)
+        val h = max(1f, ref.y1 - ref.y0)
+        operation("Página em branco") {
+            val obj = doc.addPage(Rect(0f, 0f, w, h), 0, doc.newDictionary(), Buffer())
+            doc.insertPage(after + 1, obj)
+        }
+        dropCaches()
+    }
+
+    suspend fun canUndo(): Boolean = onDoc { doc.canUndo() }
+    suspend fun canRedo(): Boolean = onDoc { doc.canRedo() }
+
+    suspend fun undo() = onDoc {
+        if (doc.canUndo()) { dropCaches(); doc.undo() }
+    }
+
+    suspend fun redo() = onDoc {
+        if (doc.canRedo()) { dropCaches(); doc.redo() }
+    }
+
+    /**
+     * Grava as alterações na cópia de trabalho.
+     * Preferimos o salvamento incremental (só acrescenta as mudanças no fim do
+     * arquivo): é muito mais rápido em PDFs grandes. Se o arquivo não permitir,
+     * gravamos a versão completa num temporário e trocamos de forma atômica.
+     *
+     * Depois de gravar, o documento é reaberto a partir do arquivo novo. Sem isso,
+     * a gravação incremental seguinte do mesmo documento aberto escreveria por cima
+     * da anterior (o MuPDF parte sempre do tamanho que o arquivo tinha ao abrir) e
+     * as marcações gravadas antes se perderiam. Por isso o desfazer recomeça após salvar.
+     * Retorna o arquivo atualizado.
+     */
+    private var fullSavesOnly = false
+
+    suspend fun saveWork(): File = onDoc {
+        val incremental = !fullSavesOnly && workFile.exists() && runCatching { doc.canBeSavedIncrementally() }.getOrDefault(false)
+        if (incremental) {
+            doc.save(workFile.absolutePath, "incremental")
+        } else {
+            val tmp = File(workFile.parentFile, workFile.name + ".tmp")
+            if (tmp.exists()) tmp.delete()
+            doc.save(tmp.absolutePath, "")
+            // O documento aberto continua lendo o arquivo antigo (mesmo inode) normalmente.
+            if (!tmp.renameTo(workFile)) throw IOException("Falha ao substituir a cópia de trabalho")
+        }
+        reloadFromWorkFile()
+        workFile
+    }
+
+    /** Troca o documento aberto pelo que acabou de ser gravado (ver [saveWork]). */
+    private fun reloadFromWorkFile() {
+        val fresh = try {
+            Document.openDocument(workFile.absolutePath) as? PDFDocument
+        } catch (t: Throwable) {
+            null
+        }
+        if (fresh == null || runCatching { fresh.needsPassword() }.getOrDefault(true)) {
+            runCatching { fresh?.destroy() }
+            // Não deu para reabrir: seguimos com o documento antigo, que tem tudo na memória,
+            // mas daqui em diante só com gravações completas (nunca incrementais sobre ele).
+            fullSavesOnly = true
+            return
+        }
+        dropCaches()
+        val old = doc
+        fresh.enableJournal()
+        doc = fresh
+        fullSavesOnly = false
+        runCatching { old.destroy() }
+    }
+
+    /** Fecha o documento. Depois disso, qualquer chamada falha com erro (nunca um crash nativo). */
+    suspend fun close(): Unit = withContext(dispatcher) {
+        if (closed) return@withContext
+        closed = true
+        dropCaches()
+        runCatching { doc.destroy() }
+    }
+}
