@@ -201,6 +201,65 @@ object AnnotHit {
         return out
     }
 
+    /** Mesma linha de texto: as faixas se sobrepõem em pelo menos metade da altura. */
+    fun sameRow(a: QuadF, b: QuadF): Boolean {
+        val overlap = min(a.bottom, b.bottom) - max(a.top, b.top)
+        return overlap >= 0.5f * min(a.bottom - a.top, b.bottom - b.top)
+    }
+
+    /**
+     * Junta as faixas de marca-texto da mesma linha que se tocam (ou ficam a um vão curto),
+     * em qualquer ordem: marcar de novo um trecho já marcado não empilha a cor.
+     */
+    fun unionBands(quads: List<QuadF>, maxGapRatio: Float = 1.6f): List<QuadF> {
+        val rows = ArrayList<MutableList<QuadF>>()
+        for (q in quads.sortedWith(compareBy({ it.top }, { it.left }))) {
+            val row = if (upright(q)) rows.firstOrNull { r -> upright(r[0]) && sameRow(r[0], q) } else null
+            if (row != null) row += q else rows += mutableListOf(q)
+        }
+        return rows.flatMap { r -> mergeLineQuads(r.sortedBy { it.left }, maxGapRatio) }
+    }
+
+    /** As duas faixas estão na mesma linha e se tocam (ou têm um vão curto entre elas). */
+    fun bandsTouch(a: QuadF, b: QuadF, maxGapRatio: Float = 1.6f): Boolean {
+        if (!upright(a) || !upright(b) || !sameRow(a, b)) return false
+        val h = max(a.bottom - a.top, b.bottom - b.top)
+        val gap = max(a.left, b.left) - min(a.right, b.right)
+        return gap <= maxGapRatio * h
+    }
+
+    /**
+     * Quanto a ponta arredondada do marca-texto do MuPDF passa da faixa, em alturas de linha
+     * (curva com controle a h/4,2425: o meio dela vai 0,75 disso para fora).
+     */
+    const val HIGHLIGHT_CAP = 0.75f / 4.2425f
+
+    /**
+     * Marca-texto por cima de outro (de outra cor): fica só o que ainda não estava marcado.
+     * O pedaço novo para antes da ponta arredondada do vizinho, para as cores não se somarem.
+     * Pedaços menores que um terço da altura da linha somem.
+     */
+    fun subtractBands(news: List<QuadF>, covered: List<QuadF>): List<QuadF> {
+        val out = ArrayList<QuadF>(news.size)
+        for (q in news) {
+            if (!upright(q)) { out += q; continue }
+            val h = q.bottom - q.top
+            var pieces = listOf(q.left to q.right)
+            for (c in covered) {
+                if (!upright(c) || !sameRow(q, c)) continue
+                val margin = HIGHLIGHT_CAP * (h + (c.bottom - c.top))
+                val a = c.left - margin
+                val b = c.right + margin
+                pieces = pieces.flatMap { (l, r) ->
+                    if (b <= l || a >= r) listOf(l to r)
+                    else listOfNotNull((l to a).takeIf { a > l }, (b to r).takeIf { b < r })
+                }
+            }
+            pieces.filter { (l, r) -> r - l >= h / 3f }.forEach { (l, r) -> out += QuadF.fromRect(l, q.top, r, q.bottom) }
+        }
+        return out
+    }
+
     private fun upright(q: QuadF): Boolean {
         val h = q.bottom - q.top
         return h > 0f && abs(q.uly - q.ury) <= h * 0.15f && abs(q.lly - q.lry) <= h * 0.15f &&

@@ -84,6 +84,10 @@ echo "== Seleção por área e redimensionar texto"
 run com.johankrs.pdfg.pdf.SelTestKt || falhou "seleção por área / texto"
 ls "$W"/asan.* >/dev/null 2>&1 && falhou "seleção por área / texto"
 
+echo "== Marca-texto sem somar a cor e sem linha vazia"
+run com.johankrs.pdfg.pdf.MarcaTestKt || falhou "marca-texto"
+ls "$W"/asan.* >/dev/null 2>&1 && falhou "marca-texto"
+
 echo "== Estresse: $SEEDS sementes x $ROUNDS rodadas"
 for s in $(seq 1 "$SEEDS"); do
   run com.johankrs.pdfg.pdf.DriverKt "$s" "$ROUNDS" > "$W/saida-$s.txt" 2>&1 || { tail -5 "$W/ops-$s.log" 2>/dev/null; falhou "estresse, semente $s"; }

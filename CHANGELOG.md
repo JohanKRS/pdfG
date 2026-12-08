@@ -9,6 +9,16 @@
   Indo para a altura, a página desliza até ficar inteira no meio da tela.
 - Começar uma pinça (dois dedos) durante a animação interrompe na hora.
 
+### Marca-texto sem somar a cor
+- Passar o marca-texto de novo num trecho já marcado não escurece mais a cor (antes
+  amarelo sobre amarelo virava laranja). Só o que ainda não estava marcado é marcado.
+- Com a mesma cor, o trecho novo se junta ao antigo numa faixa só por linha.
+- Com outra cor, a marcação antiga fica como está e a nova pega só o resto, sem
+  sobrepor as pontas.
+- Marcar de novo algo que já estava todo marcado não muda nada (nem entra no desfazer).
+- Linhas vazias no meio da seleção (entre uma tabela e um parágrafo, por exemplo) não
+  ganham mais aquela bolinha solta de marca-texto ou de sublinhado.
+
 ## [0.7.1] - 2026-12-08
 
 ### Mudar o tamanho sem deformar

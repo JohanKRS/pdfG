@@ -228,6 +228,7 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
     private fun dropCaches() {
         texts.values.forEach { runCatching { it.destroy() } }
         texts.clear()
+        inkCache.clear()
         pages.values.forEach { runCatching { it.destroy() } }
         pages.clear()
     }
@@ -284,8 +285,39 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
     /** Quadriláteros do texto entre dois pontos (para destacar/sublinhar/tachar). */
     suspend fun textQuads(i: Int, a: PtF, b: PtF): List<QuadF> = onDoc {
         val qs: Array<Quad>? = text(i).highlight(Point(a.x, a.y), Point(b.x, b.y))
+        // Linhas vazias (só espaço ou quebra de linha) não entram: virava uma bolinha solta.
+        val ink = inkChars(i)
+        val withText = qs.orEmpty().map { it.toQuadF() }.filter { q -> hasInk(q, ink) }
         // Uma faixa contínua por linha (sem os vãos entre as palavras do texto justificado).
-        AnnotHit.mergeLineQuads(qs.orEmpty().map { it.toQuadF() })
+        AnnotHit.mergeLineQuads(withText)
+    }
+
+    /** Centros (x, y alternados) das letras que não são espaço, por página. */
+    private val inkCache = object : LinkedHashMap<Int, FloatArray>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, FloatArray>?) = size > 6
+    }
+
+    private fun inkChars(i: Int): FloatArray = inkCache.getOrPut(i) {
+        val out = ArrayList<Float>()
+        for (block in text(i).blocks.orEmpty()) for (line in block.lines.orEmpty()) for (ch in line.chars.orEmpty()) {
+            if (Character.isWhitespace(ch.c) || Character.isSpaceChar(ch.c)) continue
+            val q = ch.quad ?: continue
+            out += (q.ul_x + q.ur_x + q.ll_x + q.lr_x) / 4f
+            out += (q.ul_y + q.ur_y + q.ll_y + q.lr_y) / 4f
+        }
+        out.toFloatArray()
+    }
+
+    /** Há alguma letra (não espaço) dentro do quadrilátero [q]? */
+    private fun hasInk(q: QuadF, ink: FloatArray): Boolean {
+        val l = q.left; val r = q.right; val t = q.top; val b = q.bottom
+        var k = 0
+        while (k + 1 < ink.size) {
+            val x = ink[k]; val y = ink[k + 1]
+            if (x in l..r && y in t..b) return true
+            k += 2
+        }
+        return false
     }
 
     suspend fun search(i: Int, needle: String): List<List<QuadF>> = onDoc {
@@ -344,6 +376,10 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
 
     suspend fun addMarkup(i: Int, kind: MarkupKind, quads: List<QuadF>, color: Long) = onDoc {
         if (quads.isEmpty()) return@onDoc
+        if (kind == MarkupKind.HIGHLIGHT) {
+            paintHighlight(i, quads, color)
+            return@onDoc
+        }
         operation("Marcação") {
             val p = page(i)
             val type = when (kind) {
@@ -358,6 +394,43 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
             a.update()
             p.update()
         }
+    }
+
+    /**
+     * Marca-texto sem somar cor: passar de novo por um trecho já marcado só marca o que
+     * faltava. Com a mesma cor, os pedaços da mesma linha viram uma faixa só (junta com a
+     * marcação antiga); com outra cor, a antiga fica e a nova pega só o resto.
+     */
+    private fun paintHighlight(i: Int, quads: List<QuadF>, color: Long) {
+        val p = page(i)
+        val mine = rgb(color)
+        val olds = p.annotations.orEmpty().filter { it.type == PDFAnnotation.TYPE_HIGHLIGHT }
+        fun sameColor(a: PDFAnnotation) = argbOf(a.color) == argbOf(mine)
+        fun quadsOf(a: PDFAnnotation) = a.quadPoints.orEmpty().map { it.toQuadF() }
+        val others = olds.filterNot { sameColor(it) }.flatMap { quadsOf(it) }
+        val fresh = AnnotHit.subtractBands(quads, others)
+        if (fresh.isEmpty()) return // tudo já estava marcado
+        val touching = olds.filter { sameColor(it) && quadsOf(it).any { q -> fresh.any { f -> AnnotHit.bandsTouch(q, f) } } }
+        val oldQuads = touching.flatMap { quadsOf(it) }
+        val merged = AnnotHit.unionBands(oldQuads + fresh)
+        // Já estava tudo marcado com essa cor: nada muda (nem entra no desfazer).
+        if (touching.isNotEmpty() && sameBands(merged, AnnotHit.unionBands(oldQuads))) return
+        operation("Marcação") {
+            touching.forEach { p.deleteAnnotation(it) }
+            val a = p.createAnnotation(PDFAnnotation.TYPE_HIGHLIGHT)
+            a.setQuadPoints(merged.map { it.toQuad() }.toTypedArray())
+            a.setColor(mine)
+            a.update()
+            p.update()
+        }
+    }
+
+    private fun sameBands(a: List<QuadF>, b: List<QuadF>): Boolean {
+        if (a.size != b.size) return false
+        fun key(q: QuadF) = listOf(q.left, q.top, q.right, q.bottom)
+        val sa = a.sortedWith(compareBy({ it.top }, { it.left }))
+        val sb = b.sortedWith(compareBy({ it.top }, { it.left }))
+        return sa.indices.all { k -> key(sa[k]).zip(key(sb[k])).all { (x, y) -> kotlin.math.abs(x - y) < 0.5f } }
     }
 
     /** Traço à mão. [opacity] < 1 deixa translúcido (marca-texto livre). */
