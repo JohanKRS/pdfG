@@ -18,6 +18,7 @@ import androidx.lifecycle.viewModelScope
 import com.johankrs.pdfg.PdfgApp
 import com.johankrs.pdfg.data.AppStore
 import com.johankrs.pdfg.data.DocFiles
+import com.johankrs.pdfg.pdf.AnnotLook
 import com.johankrs.pdfg.pdf.AnnotShape
 import com.johankrs.pdfg.pdf.ArrowStyle
 import com.johankrs.pdfg.pdf.EditMode
@@ -101,9 +102,14 @@ data class Selection(
     val mode: EditMode = EditMode.NONE,
     val ends: Pair<PtF, PtF>? = null,
     val shapes: List<AnnotShape> = emptyList(),
-)
+    val look: AnnotLook? = null,
+    /** Seleção por área: os índices de todos os itens (vazio = um item só). */
+    val members: List<Int> = emptyList(),
+) {
+    val isMulti get() = members.size > 1
+}
 
-private fun SelInfo.toSelection(page: Int) = Selection(page, index, bounds, mode, ends, shapes)
+private fun SelInfo.toSelection(page: Int) = Selection(page, index, bounds, mode, ends, shapes, look, members)
 data class SearchHit(val page: Int, val quads: List<QuadF>, val snippet: String = "")
 
 sealed interface LoadState {
@@ -531,9 +537,28 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Seleção por área: tudo que o retângulo [r] (pontos da página) toca. Um item só vira a
+     * seleção normal; vários andam juntos ou saem juntos.
+     */
+    fun selectArea(page: Int, r: RectF) {
+        val e = engine ?: return
+        viewModelScope.launch {
+            val hit = runCatching { e.selectArea(page, r) }.getOrNull()
+            selection = hit?.toSelection(page)
+            val n = hit?.members?.size ?: 0
+            when {
+                hit == null -> messages.trySend("Nenhuma anotação nessa área.")
+                n > 1 && hit.mode == EditMode.NONE ->
+                    messages.trySend("$n marcações selecionadas. Marcações presas ao texto só podem ser apagadas.")
+                n > 1 -> messages.trySend("$n itens selecionados: arraste para mover juntos ou toque em Apagar.")
+            }
+        }
+    }
+
     /** Arrasta a seleção por [dx], [dy] pontos da página. */
     fun moveSelection(dx: Float, dy: Float) =
-        editSelection("mover") { e, s -> e.moveAnnotation(s.page, s.index, dx, dy) }
+        editSelection("mover") { e, s -> e.moveAnnotation(s.page, s.index, dx, dy, s.members) }
 
     /** Redimensiona a seleção para ocupar [to]. */
     fun resizeSelection(to: RectF) =
@@ -552,7 +577,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 dirty = true
                 invalidatePage(s.page)
                 // Continua selecionado, no lugar novo.
-                val now = e.selectionInfo(s.page, s.index)?.toSelection(s.page)
+                val now = e.selectionInfo(s.page, s.index, s.members)?.toSelection(s.page)
                 if (selection?.let { it.page == s.page && it.index == s.index } == true) selection = now
             } catch (t: Throwable) {
                 Log.e(tag, "Falha: $what", t)
@@ -568,7 +593,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun selectionImages(s: Selection, pxPerPoint: Float): SelImages? {
         val e = engine ?: return null
         return try {
-            e.renderSelection(s.page, s.index, pxPerPoint)
+            e.renderSelection(s.page, s.index, pxPerPoint, s.members)
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -582,7 +607,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteSelection() {
         val s = selection ?: return
         selection = null
-        edit(s.page, "apagar") { it.deleteAnnotation(s.page, s.index) }
+        edit(s.page, "apagar") { it.deleteAnnotation(s.page, s.index, s.members) }
+        if (s.isMulti) messages.trySend("${s.members.size} itens apagados.")
     }
 
     fun insertBlankPage(after: Int) {

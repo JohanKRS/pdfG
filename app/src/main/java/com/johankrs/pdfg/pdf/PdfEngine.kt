@@ -325,11 +325,14 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
         }
     }
 
-    suspend fun deleteAnnotation(i: Int, index: Int) = onDoc {
+    suspend fun deleteAnnotation(i: Int, index: Int, members: List<Int> = emptyList()) = onDoc {
         operation("Apagar") {
             val p = page(i)
             val list: Array<PDFAnnotation> = p.annotations ?: return@operation
-            if (index in list.indices) {
+            if (members.size > 1) {
+                // Seleção por área: todos de uma vez (um passo só no desfazer).
+                members.filter { it in list.indices }.map { list[it] }.forEach { p.deleteAnnotation(it) }
+            } else if (index in list.indices) {
                 // Número em sequência: o círculo e o número saem juntos.
                 val group = groupOf(list[index])
                 if (group != null) list.filter { groupOf(it) == group }.forEach { p.deleteAnnotation(it) }
@@ -489,6 +492,79 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
         val bounds = members.map { boundsOf(it) }.reduce { x, y -> AnnotHit.union(x, y) }
         val shapes = members.map { safeShape(it) }
         if (members.size > 1) return SelInfo(index, bounds, EditMode.MOVE, shapes = shapes)
+        return selInfoOne(a, index, bounds, shapes).copy(look = runCatching { lookOf(a) }.getOrNull())
+    }
+
+    /** Cor da anotação em ARGB (cinza e CMYK convertidos). */
+    private fun argbOf(c: FloatArray?): Long {
+        val rgb = when (c?.size) {
+            1 -> floatArrayOf(c[0], c[0], c[0])
+            3 -> c
+            4 -> floatArrayOf((1 - c[0]) * (1 - c[3]), (1 - c[1]) * (1 - c[3]), (1 - c[2]) * (1 - c[3]))
+            else -> floatArrayOf(0f, 0f, 0f)
+        }
+        fun ch(v: Float) = (v.coerceIn(0f, 1f) * 255f).roundToInt().toLong()
+        return 0xFF000000L or (ch(rgb[0]) shl 16) or (ch(rgb[1]) shl 8) or ch(rgb[2])
+    }
+
+    private fun isDashed(a: PDFAnnotation): Boolean {
+        val d = a.getObject().get("BS").get("D")
+        return !d.isNull && d.size() > 0
+    }
+
+    /** Aparência do item, para a prévia do arraste ser desenhada como na criação. */
+    private fun lookOf(a: PDFAnnotation): AnnotLook {
+        val color = argbOf(a.color)
+        val width = a.borderWidth
+        val opacity = runCatching { a.opacity }.getOrDefault(1f)
+        return when (a.type) {
+            PDFAnnotation.TYPE_LINE -> {
+                val le = a.lineEndingStyles ?: intArrayOf(0, 0)
+                val none = PDFAnnotation.LINE_ENDING_NONE
+                val open = PDFAnnotation.LINE_ENDING_OPEN_ARROW
+                val closed = PDFAnnotation.LINE_ENDING_CLOSED_ARROW
+                val st = le.getOrElse(0) { none }
+                val en = le.getOrElse(1) { none }
+                val style = when {
+                    st == open && en == open -> ArrowStyle.DOUBLE
+                    st == PDFAnnotation.LINE_ENDING_CIRCLE -> ArrowStyle.DOT
+                    en == closed -> ArrowStyle.FILLED
+                    en == open -> ArrowStyle.OPEN
+                    isDashed(a) -> ArrowStyle.DASHED
+                    else -> ArrowStyle.LINE
+                }
+                AnnotLook(LookKind.LINE, color, width, opacity, arrow = style)
+            }
+            PDFAnnotation.TYPE_POLYGON -> {
+                val e = arrowEnds(a)
+                if (e != null) AnnotLook(
+                    LookKind.LINE, color, width, opacity,
+                    arrow = if (e[5] >= 0.5f) ArrowStyle.POINTY else ArrowStyle.FAT, fatWidth = e[4],
+                ) else AnnotLook(LookKind.OTHER, color, width, opacity)
+            }
+            PDFAnnotation.TYPE_SQUARE, PDFAnnotation.TYPE_CIRCLE -> {
+                val ic = a.getObject().get("IC")
+                val style = when {
+                    !ic.isNull && ic.size() > 0 -> ShapeStyle.FILLED
+                    isDashed(a) -> ShapeStyle.DASHED
+                    else -> ShapeStyle.OUTLINE
+                }
+                AnnotLook(
+                    if (a.type == PDFAnnotation.TYPE_CIRCLE) LookKind.OVAL else LookKind.BOX,
+                    color, width, opacity, shape = style,
+                )
+            }
+            PDFAnnotation.TYPE_INK -> AnnotLook(LookKind.PEN, color, width, opacity)
+            PDFAnnotation.TYPE_POLY_LINE -> {
+                val en = a.lineEndingStyles?.getOrNull(1) ?: PDFAnnotation.LINE_ENDING_NONE
+                AnnotLook(if (en != PDFAnnotation.LINE_ENDING_NONE) LookKind.PATH_ARROW else LookKind.PEN, color, width, opacity)
+            }
+            PDFAnnotation.TYPE_FREE_TEXT -> AnnotLook(LookKind.TEXT, color, width, opacity)
+            else -> AnnotLook(LookKind.OTHER, color, width, opacity)
+        }
+    }
+
+    private fun selInfoOne(a: PDFAnnotation, index: Int, bounds: RectF, shapes: List<AnnotShape>): SelInfo {
         return when (a.type) {
             PDFAnnotation.TYPE_LINE -> {
                 val l = pts(a.line)
@@ -530,24 +606,61 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
         if (best < 0) null else selInfo(list, best)
     }
 
-    /** Situação atual da anotação [index] (depois de mover, por exemplo). */
-    suspend fun selectionInfo(i: Int, index: Int): SelInfo? = onDoc {
+    /** Situação atual da anotação [index] (ou do grupo [members], na seleção por área). */
+    suspend fun selectionInfo(i: Int, index: Int, members: List<Int> = emptyList()): SelInfo? = onDoc {
         val list: Array<PDFAnnotation> = page(i).annotations ?: return@onDoc null
-        if (index !in list.indices) null else selInfo(list, index)
+        if (members.size > 1) multiInfo(list, members.filter { it in list.indices })
+        else if (index !in list.indices) null else selInfo(list, index)
+    }
+
+    /**
+     * Seleção por área: os itens que o retângulo [r] toca de verdade (traço, área cheia ou
+     * borda). Um item só vira a seleção normal (com as bolinhas); vários andam juntos.
+     */
+    suspend fun selectArea(i: Int, r: RectF): SelInfo? = onDoc {
+        val list: Array<PDFAnnotation> = page(i).annotations ?: return@onDoc null
+        val hit = list.indices.filter { idx ->
+            val a = list[idx]
+            a.type in SELECTABLE && AnnotHit.touchesRect(safeShape(a), r)
+        }
+        // O número e o círculo dele andam juntos.
+        val all = hit.flatMap { idx ->
+            val g = groupOf(list[idx])
+            if (g == null) listOf(idx) else list.indices.filter { groupOf(list[it]) == g }
+        }.distinct().sorted()
+        when {
+            all.isEmpty() -> null
+            all.size == 1 || all.all { groupOf(list[it]) != null && groupOf(list[it]) == groupOf(list[all[0]]) } -> {
+                // Um item (ou um número com o círculo): seleção normal, pelo círculo.
+                val main = all.firstOrNull { list[it].type != PDFAnnotation.TYPE_FREE_TEXT || groupOf(list[it]) == null } ?: all[0]
+                selInfo(list, main)
+            }
+            else -> multiInfo(list, all)
+        }
+    }
+
+    /** Vários itens selecionados juntos: só mover e apagar (marcações presas ao texto não andam). */
+    private fun multiInfo(list: Array<PDFAnnotation>, members: List<Int>): SelInfo? {
+        if (members.isEmpty()) return null
+        val bounds = members.map { boundsOf(list[it]) }.reduce { x, y -> AnnotHit.union(x, y) }
+        val shapes = members.map { safeShape(list[it]) }
+        val movable = members.any { !isMarkup(list[it].type) }
+        return SelInfo(members[0], bounds, if (movable) EditMode.MOVE else EditMode.NONE, shapes = shapes, members = members)
     }
 
     /** Aplica [f] a todos os pontos da anotação (e do grupo dela) e refaz a aparência. */
-    private fun transform(i: Int, index: Int, name: String, f: (PtF) -> PtF) {
+    private fun transform(i: Int, index: Int, name: String, textScale: Float = 1f, f: (PtF) -> PtF) {
         operation(name) {
             val p = page(i)
             val list: Array<PDFAnnotation> = p.annotations ?: return@operation
             if (index !in list.indices) return@operation
-            for (a in groupMembers(list, index)) transformOne(a, f)
+            for (a in groupMembers(list, index)) transformOne(a, textScale, f)
             p.update()
         }
     }
 
-    private fun transformOne(a: PDFAnnotation, f: (PtF) -> PtF) {
+    /** [textScale]: a letra da caixa de texto muda de tamanho junto (redimensionar). */
+    private fun transformOne(a: PDFAnnotation, textScale: Float, f: (PtF) -> PtF) {
         fun pt(q: PtF) = f(q).let { Point(it.x, it.y) }
         // A fonte em negrito/itálico some quando a aparência é refeita: guarda e reaplica.
         val font = if (a.type == PDFAnnotation.TYPE_FREE_TEXT) runCatching {
@@ -581,6 +694,12 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
                 val p0 = f(PtF(r.x0, r.y0))
                 val p1 = f(PtF(r.x1, r.y1))
                 a.setRect(Rect(min(p0.x, p1.x), min(p0.y, p1.y), max(p0.x, p1.x), max(p0.y, p1.y)))
+                if (a.type == PDFAnnotation.TYPE_FREE_TEXT && kotlin.math.abs(textScale - 1f) > 0.001f) {
+                    val da = a.defaultAppearance
+                    if (da != null && da.size > 0f) {
+                        a.setDefaultAppearance(da.font ?: "Helv", (da.size * textScale).coerceIn(2f, 400f), da.color ?: floatArrayOf(0f))
+                    }
+                }
             }
         }
         a.update()
@@ -594,14 +713,29 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
         putArrowEnds(a, na, nb, w, style)
     }
 
-    /** Arrasta a anotação (e o grupo dela) por [dx], [dy] pontos. */
-    suspend fun moveAnnotation(i: Int, index: Int, dx: Float, dy: Float) = onDoc {
-        transform(i, index, "Mover") { PtF(it.x + dx, it.y + dy) }
+    /**
+     * Arrasta a anotação (e o grupo dela) por [dx], [dy] pontos. Com [members] (seleção por
+     * área), todos andam juntos num passo só do desfazer; marcações presas ao texto ficam.
+     */
+    suspend fun moveAnnotation(i: Int, index: Int, dx: Float, dy: Float, members: List<Int> = emptyList()) = onDoc {
+        if (members.size <= 1) {
+            transform(i, index, "Mover") { PtF(it.x + dx, it.y + dy) }
+            return@onDoc
+        }
+        operation("Mover") {
+            val p = page(i)
+            val list: Array<PDFAnnotation> = p.annotations ?: return@operation
+            members.filter { it in list.indices && !isMarkup(list[it].type) }
+                .forEach { transformOne(list[it], 1f) { q -> PtF(q.x + dx, q.y + dy) } }
+            p.update()
+        }
     }
 
     /** Redimensiona: tudo que estava no retângulo [from] passa a ocupar [to]. */
     suspend fun resizeAnnotation(i: Int, index: Int, from: RectF, to: RectF) = onDoc {
-        transform(i, index, "Redimensionar", AnnotHit.mapper(from, to))
+        // Caixa de texto: a letra acompanha a altura (o canto da caixa redimensiona proporcional).
+        val k = (to.y1 - to.y0) / max(1e-3f, from.y1 - from.y0)
+        transform(i, index, "Redimensionar", textScale = k, f = AnnotHit.mapper(from, to))
     }
 
     /** Novas pontas de uma linha/seta reta. */
@@ -629,12 +763,18 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
      * ela sozinha num fundo transparente e o mesmo pedaço da página sem ela,
      * para cobrir o lugar antigo. Em pontos da página, com [pxPerPoint] pixels por ponto.
      */
-    suspend fun renderSelection(i: Int, index: Int, pxPerPoint: Float): SelImages? = onDoc {
+    suspend fun renderSelection(i: Int, index: Int, pxPerPoint: Float, members: List<Int> = emptyList()): SelImages? = onDoc {
         val p = page(i)
         val list: Array<PDFAnnotation> = p.annotations ?: return@onDoc null
         if (index !in list.indices) return@onDoc null
         val g = groupOf(list[index])
-        val mine = list.indices.filter { it == index || (g != null && groupOf(list[it]) == g) }.toSet()
+        val mine = if (members.size > 1) {
+            // Vários: só os que andam (as marcações presas ao texto ficam na página).
+            members.filter { it in list.indices && !isMarkup(list[it].type) }.toSet()
+        } else {
+            list.indices.filter { it == index || (g != null && groupOf(list[it]) == g) }.toSet()
+        }
+        if (mine.isEmpty()) return@onDoc null
         val u = mine.map { boundsOf(list[it]) }.reduce { x, y -> AnnotHit.union(x, y) }
         val r = RectF(u.x0 - 1f, u.y0 - 1f, u.x1 + 1f, u.y1 + 1f)
         val bw = max(1f, r.x1 - r.x0)

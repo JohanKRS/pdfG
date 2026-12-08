@@ -80,6 +80,10 @@ echo "== Regressão: desfazer formas com listas de números"
 run com.johankrs.pdfg.pdf.RegTestKt || falhou "regressão do desfazer"
 ls "$W"/asan.* >/dev/null 2>&1 && falhou "regressão do desfazer"
 
+echo "== Seleção por área e redimensionar texto"
+run com.johankrs.pdfg.pdf.SelTestKt || falhou "seleção por área / texto"
+ls "$W"/asan.* >/dev/null 2>&1 && falhou "seleção por área / texto"
+
 echo "== Estresse: $SEEDS sementes x $ROUNDS rodadas"
 for s in $(seq 1 "$SEEDS"); do
   run com.johankrs.pdfg.pdf.DriverKt "$s" "$ROUNDS" > "$W/saida-$s.txt" 2>&1 || { tail -5 "$W/ops-$s.log" 2>/dev/null; falhou "estresse, semente $s"; }

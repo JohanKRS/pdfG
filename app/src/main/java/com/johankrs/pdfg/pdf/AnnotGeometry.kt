@@ -45,12 +45,57 @@ data class SelInfo(
     val mode: EditMode,
     val ends: Pair<PtF, PtF>? = null,
     val shapes: List<AnnotShape> = emptyList(),
+    val look: AnnotLook? = null,
+    /** Seleção por área com mais de um item: os índices de todos (vazio = só [index]). */
+    val members: List<Int> = emptyList(),
+)
+
+/** Que tipo de desenho o item é, para a prévia do arraste. */
+enum class LookKind { LINE, BOX, OVAL, PEN, PATH_ARROW, TEXT, OTHER }
+
+/**
+ * Aparência do item selecionado. Ao mudar o tamanho ou mover uma ponta, a prévia é
+ * desenhada de novo como na criação (mesma espessura, mesma ponta de seta), em vez de
+ * esticar a imagem do item, que deformava o traço.
+ */
+data class AnnotLook(
+    val kind: LookKind,
+    /** Cor ARGB. */
+    val color: Long,
+    /** Espessura do traço, em pontos da página. */
+    val width: Float,
+    val opacity: Float = 1f,
+    val arrow: ArrowStyle? = null,
+    val shape: ShapeStyle? = null,
+    /** Largura da haste da seta grossa/pontuda (pontos). */
+    val fatWidth: Float = 0f,
 )
 
 /** Imagens para arrastar: o item sozinho ([ghost]) e o pedaço da página sem ele ([patch]), ambos cobrindo [rect]. */
 class SelImages(val ghost: android.graphics.Bitmap, val patch: android.graphics.Bitmap, val rect: RectF)
 
 object AnnotHit {
+
+    /**
+     * Redimensionar sem distorcer (caixa de texto): a mesma escala nas duas direções,
+     * presa no canto oposto ao [corner] puxado (0 sup. esq., 1 sup. dir., 2 inf. dir., 3 inf. esq.).
+     * [free] é o retângulo que o dedo formaria sem a trava.
+     */
+    fun uniformResize(b: RectF, free: RectF, corner: Int, minSize: Float): RectF {
+        val w = max(1e-3f, b.x1 - b.x0)
+        val h = max(1e-3f, b.y1 - b.y0)
+        val sx = (free.x1 - free.x0) / w
+        val sy = (free.y1 - free.y0) / h
+        val k = max((sx + sy) / 2f, max(minSize / w, minSize / h))
+        val nw = w * k
+        val nh = h * k
+        return when (corner) {
+            0 -> RectF(b.x1 - nw, b.y1 - nh, b.x1, b.y1)
+            1 -> RectF(b.x0, b.y1 - nh, b.x0 + nw, b.y1)
+            2 -> RectF(b.x0, b.y0, b.x0 + nw, b.y0 + nh)
+            else -> RectF(b.x1 - nw, b.y0, b.x1, b.y0 + nh)
+        }
+    }
 
     /** O ponto [p] toca a forma, com folga [slop] (em pontos da página)? */
     fun hits(shape: AnnotShape, p: PtF, slop: Float): Boolean = when (shape) {
@@ -171,6 +216,86 @@ object AnnotHit {
         // Da esquerda para a direita, com um vão de no máximo algumas letras.
         val gap = b.left - a.right
         return gap >= -0.5f * max(ha, hb) && gap <= maxGapRatio * max(ha, hb)
+    }
+
+    /**
+     * Seleção por área: o retângulo [r] encosta no item de verdade (no traço, na área
+     * cheia ou na borda). Um retângulo inteiro dentro de um quadrado vazado não o pega.
+     */
+    fun touchesRect(shape: AnnotShape, r: RectF): Boolean = when (shape) {
+        is AnnotShape.Strokes -> shape.strokes.any { polylineTouches(it, r, shape.width / 2) }
+        is AnnotShape.Area -> polygonTouches(shape.points, r)
+        is AnnotShape.Box -> {
+            val outline = boxOutline(shape)
+            if (shape.filled) polygonTouches(outline, r) else polylineTouches(outline + outline.take(1), r, shape.width / 2)
+        }
+        is AnnotShape.Quads -> shape.quads.any { q ->
+            polygonTouches(listOf(PtF(q.ulx, q.uly), PtF(q.urx, q.ury), PtF(q.lrx, q.lry), PtF(q.llx, q.lly)), r)
+        }
+        is AnnotShape.Block -> overlaps(shape.rect, r)
+    }
+
+    /** Retângulo em volta da forma. */
+    fun shapeBounds(shape: AnnotShape): RectF = when (shape) {
+        is AnnotShape.Strokes -> boundsOf(shape.strokes.flatten()).let {
+            val h = shape.width / 2
+            RectF(it.x0 - h, it.y0 - h, it.x1 + h, it.y1 + h)
+        }
+        is AnnotShape.Area -> boundsOf(shape.points)
+        is AnnotShape.Box -> shape.rect
+        is AnnotShape.Quads -> boundsOf(shape.quads.flatMap { q ->
+            listOf(PtF(q.ulx, q.uly), PtF(q.urx, q.ury), PtF(q.lrx, q.lry), PtF(q.llx, q.lly))
+        })
+        is AnnotShape.Block -> shape.rect
+    }
+
+    fun overlaps(a: RectF, b: RectF) = a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1
+
+    /** Contorno da borda (a meia espessura para dentro); círculos viram um polígono. */
+    private fun boxOutline(b: AnnotShape.Box): List<PtF> {
+        val h = b.width / 2
+        val x0 = b.rect.x0 + h; val y0 = b.rect.y0 + h
+        val x1 = b.rect.x1 - h; val y1 = b.rect.y1 - h
+        if (!b.oval) return listOf(PtF(x0, y0), PtF(x1, y0), PtF(x1, y1), PtF(x0, y1))
+        val cx = (x0 + x1) / 2; val cy = (y0 + y1) / 2
+        val rx = (x1 - x0) / 2; val ry = (y1 - y0) / 2
+        return (0 until 48).map { k ->
+            val t = k * 2.0 * Math.PI / 48
+            PtF(cx + rx * kotlin.math.cos(t).toFloat(), cy + ry * kotlin.math.sin(t).toFloat())
+        }
+    }
+
+    private fun polylineTouches(pts: List<PtF>, r: RectF, tol: Float): Boolean {
+        val g = RectF(r.x0 - tol, r.y0 - tol, r.x1 + tol, r.y1 + tol)
+        if (pts.isEmpty()) return false
+        if (pts.any { g.contains(it) }) return true
+        for (k in 0 until pts.size - 1) if (segmentCrossesRect(pts[k], pts[k + 1], g)) return true
+        return false
+    }
+
+    private fun polygonTouches(pts: List<PtF>, r: RectF): Boolean {
+        if (pts.isEmpty()) return false
+        if (pts.any { r.contains(it) }) return true
+        // O retângulo inteiro dentro da área cheia.
+        if (insidePolygon(pts, PtF((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2))) return true
+        val closed = pts + pts.first()
+        for (k in 0 until closed.size - 1) if (segmentCrossesRect(closed[k], closed[k + 1], r)) return true
+        return false
+    }
+
+    private fun segmentCrossesRect(a: PtF, b: PtF, r: RectF): Boolean {
+        val c = listOf(PtF(r.x0, r.y0), PtF(r.x1, r.y0), PtF(r.x1, r.y1), PtF(r.x0, r.y1))
+        for (k in 0 until 4) if (segmentsCross(a, b, c[k], c[(k + 1) % 4])) return true
+        return false
+    }
+
+    private fun segmentsCross(p1: PtF, p2: PtF, p3: PtF, p4: PtF): Boolean {
+        fun cross(o: PtF, a: PtF, b: PtF) = (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+        val d1 = cross(p3, p4, p1)
+        val d2 = cross(p3, p4, p2)
+        val d3 = cross(p1, p2, p3)
+        val d4 = cross(p1, p2, p4)
+        return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
     }
 
     /** Retângulo que contém todos os pontos. */

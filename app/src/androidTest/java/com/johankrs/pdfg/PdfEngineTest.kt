@@ -285,6 +285,66 @@ class PdfEngineTest {
         again.close()
     }
 
+    /** 0.7.1: puxar um retângulo seleciona vários; andam juntos (marcações ficam) e saem juntos. */
+    @Test
+    fun selectAreaMovesAndDeletesTogether(): Unit = runBlocking {
+        val f = samplePdf("area.pdf", 1)
+        val e = PdfEngine.open(f)
+        val blue = 0xFF1E88E5
+        val quads = e.textQuads(0, PtF(60f, 100f), PtF(540f, 170f))
+        assertTrue("texto da amostra", quads.isNotEmpty())
+        e.addMarkup(0, MarkupKind.HIGHLIGHT, quads, 0xFFFFD60A)
+        e.addShape(0, ShapeKind.ARROW, PtF(80f, 300f), PtF(220f, 300f), blue, 3f, arrow = ArrowStyle.FILLED)
+        e.addShape(0, ShapeKind.RECT, PtF(240f, 280f), PtF(340f, 340f), blue, 2f)
+        e.addNumber(0, PtF(380f, 310f), 1, "1", blue, 12f)
+        e.addInk(0, listOf(PtF(80f, 700f), PtF(180f, 740f)), blue, 2f)
+        assertEquals(6, e.annotations(0).size)
+
+        assertNull("retângulo dentro do quadrado vazado, sem tocar a borda", e.selectArea(0, RectF(260f, 295f, 320f, 325f)))
+        val one = e.selectArea(0, RectF(210f, 290f, 230f, 310f))
+        assertNotNull(one)
+        assertTrue("um item só vira a seleção normal", one!!.members.isEmpty())
+        assertEquals(EditMode.ENDS, one.mode)
+
+        val multi = e.selectArea(0, RectF(40f, 90f, 420f, 360f))
+        assertNotNull(multi)
+        assertEquals("marca-texto, seta, quadrado, círculo e número", 5, multi!!.members.size)
+        assertEquals(EditMode.MOVE, multi.mode)
+        assertNotNull(e.renderSelection(0, multi.index, 2f, multi.members))
+
+        val before = e.annotations(0).associateBy { it.index }
+        e.moveAnnotation(0, multi.index, 30f, 50f, multi.members)
+        for (a in e.annotations(0)) {
+            val b = before.getValue(a.index)
+            val moves = a.index in multi.members && a.type != PDFAnnotation.TYPE_HIGHLIGHT
+            assertEquals("x de ${a.type}", b.bounds.x0 + if (moves) 30f else 0f, a.bounds.x0, 1.5f)
+            assertEquals("y de ${a.type}", b.bounds.y0 + if (moves) 50f else 0f, a.bounds.y0, 1.5f)
+        }
+        e.deleteAnnotation(0, multi.index, multi.members)
+        assertEquals("sobra só o traço de caneta", 1, e.annotations(0).size)
+        e.undo()
+        assertEquals("desfazer traz os cinco de uma vez", 6, e.annotations(0).size)
+        e.close()
+    }
+
+    /** 0.7.1: o canto da caixa de texto muda a letra junto (antes só a caixa mudava). */
+    @Test
+    fun resizingTextScalesTheFont(): Unit = runBlocking {
+        val f = samplePdf("texto.pdf", 1)
+        val e = PdfEngine.open(f)
+        e.addText(0, RectF(60f, 420f, 260f, 460f), "Art. 165 CTB", 12f, 0xFF1E88E5, bold = true, italic = false)
+        val idx = e.annotations(0).last().index
+        val b = e.selectionInfo(0, idx)!!.bounds
+        e.resizeAnnotation(0, idx, b, RectF(b.x0, b.y0, b.x0 + (b.x1 - b.x0) * 2f, b.y0 + (b.y1 - b.y0) * 2f))
+        assertEquals("Helvetica-Bold", e.freeTextFont(0, idx))
+        val saved = e.saveWork()
+        e.close()
+        val doc = Document.openDocument(saved.absolutePath)
+        val a = (doc.loadPage(0) as PDFPage).annotations.orEmpty().last()
+        assertEquals("a letra dobrou com a caixa", 24f, a.defaultAppearance.size, 0.5f)
+        doc.destroy()
+    }
+
     /**
      * Erro nativo do 0.6.0: as listas de números (cor de preenchimento, tracejado, pontas
      * da seta grossa) ficavam com uma referência a menos no MuPDF. Depois que o coletor

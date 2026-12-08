@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.7.1] - 2026-12-08
+
+### Mudar o tamanho sem deformar
+- Linhas, setas, quadrados, círculos e traços de caneta não esticam mais ao mudar o
+  tamanho ou puxar uma ponta: o item é desenhado de novo como na hora de criar, com a
+  mesma espessura de traço e a mesma ponta de seta.
+- Caixa de texto: o canto agora aumenta ou diminui a letra junto com a caixa (antes só
+  a caixa mudava e o texto voltava ao tamanho antigo ao soltar). A caixa muda de
+  tamanho por igual, sem achatar a letra.
+
+### Selecionar vários de uma vez
+- Com "Selecionar", arraste o dedo num espaço vazio da página: um retângulo aparece e
+  tudo que ele tocar fica selecionado (setas, formas, caneta, textos, números e
+  marcações de texto).
+- Arraste qualquer ponto dentro do contorno para mover tudo junto, ou toque em Apagar
+  para apagar tudo junto. Desfazer volta tudo de uma vez.
+- Marcações presas ao texto (marca-texto normal, sublinhado, riscado) entram na
+  seleção para apagar, mas ficam no lugar quando o grupo é movido.
+- Com "Selecionar", a página rola com dois dedos, como nas outras ferramentas.
+  Com "Só a caneta desenha" ligado, o dedo continua rolando e a caneta puxa o retângulo.
+
+### Variações num gesto só
+- Segure o botão de uma ferramenta (seta, formas, caneta, números…) e, sem soltar,
+  deslize o dedo ou a caneta até a opção: ela acende embaixo do dedo e, ao soltar em
+  cima, fica escolhida e o menu fecha.
+- Só segurar e soltar no botão continua como antes: o menu fica aberto para escolher
+  com um toque.
+
+### Toque duplo para encaixar a página
+- Sem nenhuma ferramenta escolhida, toque duas vezes na página: o primeiro toque duplo
+  encaixa a página na largura da tela; o seguinte mostra a página tocada inteira na
+  altura da tela (só essa página, não o documento todo). Depois alterna entre os dois.
+- Na largura, o ponto tocado fica embaixo do dedo. Encaixada na altura, a página
+  continua encaixada ao girar o tablet ou abrir o painel de busca.
+
 ## [0.7.0] - 2026-12-08
 
 ### Arrastar e mudar o tamanho do que você marcou

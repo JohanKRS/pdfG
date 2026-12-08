@@ -90,6 +90,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -106,6 +107,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -726,6 +728,9 @@ private fun PagesArea(
 ) {
     val density = LocalDensity.current
     val zoomState = rememberUpdatedState(zoom)
+    val scope = rememberCoroutineScope()
+    // Página encaixada na altura pelo toque duplo (null = largura ou zoom livre).
+    var fitHeightPage by remember { mutableStateOf<Int?>(null) }
     BoxWithConstraints(
         Modifier.fillMaxSize()
             // Gesto com dois dedos: zoom + rolagem (funciona com qualquer ferramenta ativa).
@@ -742,6 +747,7 @@ private fun PagesArea(
                             val nz = (old * z).coerceIn(0.5f, 5f)
                             val f = nz / old
                             if (f != 1f) {
+                                fitHeightPage = null
                                 onZoom(nz)
                                 listState.dispatchRawDelta((listState.firstVisibleItemScrollOffset + cen.y) * (f - 1f))
                                 hScroll.dispatchRawDelta((hScroll.value + cen.x) * (f - 1f))
@@ -761,6 +767,54 @@ private fun PagesArea(
         // Resolução de renderização: arredondada e limitada (memória sob controle em PDFs pesados).
         val renderW = ((settledW.coerceAtMost(2400f) / 64f).roundToInt() * 64).coerceAtLeast(64)
         val contentW = maxOf(viewportW, pageW + 2 * sidePad)
+        val viewportH = constraints.maxHeight.toFloat()
+        val baseW = viewportW - 2 * sidePad
+        val topPad = with(density) { 4.dp.toPx() }
+
+        /** Zoom em que a página [p] inteira cabe na altura da tela (com uma folga). */
+        fun heightZoom(p: Int): Float {
+            val g = vm.pages.getOrNull(p) ?: return 1f
+            val avail = viewportH - with(density) { 16.dp.toPx() }
+            return (avail * (g.w / g.h) / baseW).coerceIn(0.5f, 5f)
+        }
+
+        fun centerHorizontally(nz: Float) = scope.launch {
+            // Espera a página nova ser medida para saber até onde dá para rolar.
+            withFrameNanos {}; withFrameNanos {}
+            val w = (baseW * nz).coerceAtLeast(100f) + 2 * sidePad
+            hScroll.scrollTo(((w - viewportW) / 2f).roundToInt().coerceAtLeast(0))
+        }
+
+        // Toque duplo sem ferramenta: primeiro a página na largura da tela, depois a
+        // página tocada inteira na altura (só ela, não o documento todo), e assim alternando.
+        val onDoubleTap: (Int, Offset) -> Unit = { p, o ->
+            if (p in vm.pages.indices) {
+                val toHeight = fitHeightPage != p && kotlin.math.abs(zoom - 1f) < 0.02f
+                val nz = if (toHeight) heightZoom(p) else 1f
+                val off = if (toHeight) 0 else {
+                    // Na largura: o ponto tocado fica embaixo do dedo.
+                    val info = listState.layoutInfo
+                    val item = info.visibleItemsInfo.firstOrNull { it.index == p }
+                    if (item == null) 0 else {
+                        val cy = item.offset - info.viewportStartOffset + o.y
+                        val newY = o.y * (baseW * nz).coerceAtLeast(100f) / pageW
+                        (newY - cy + topPad).roundToInt().coerceAtLeast(0)
+                    }
+                }
+                fitHeightPage = if (toHeight) p else null
+                onZoom(nz)
+                listState.requestScrollToItem(p, off)
+                centerHorizontally(nz)
+            }
+        }
+        // Girou a tela (ou abriu o painel ao lado) com a página encaixada na altura:
+        // encaixa de novo. Só a largura conta: o teclado subindo não mexe no zoom.
+        LaunchedEffect(viewportW) {
+            val p = fitHeightPage ?: return@LaunchedEffect
+            val nz = heightZoom(p)
+            onZoom(nz)
+            centerHorizontally(nz)
+        }
         Box(Modifier.fillMaxSize().horizontalScroll(hScroll)) {
             LazyColumn(
                 state = listState,
@@ -771,7 +825,7 @@ private fun PagesArea(
             ) {
                 itemsIndexed(vm.pages, key = { i, _ -> "${vm.globalVersion}:$i" }) { i, geom ->
                     Surface(shadowElevation = 3.dp, shape = RoundedCornerShape(4.dp)) {
-                        PageView(vm, i, geom, pageW, renderW, stylusOnly, onTextRequest)
+                        PageView(vm, i, geom, pageW, renderW, stylusOnly, onTextRequest, onDoubleTap)
                     }
                 }
             }

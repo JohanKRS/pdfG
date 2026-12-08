@@ -2,6 +2,8 @@ package com.johankrs.pdfg.pdf
 
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.random.Random
 
 /**
@@ -42,7 +44,7 @@ fun main(args: Array<String>): Unit = runBlocking {
             val g = geoms[i]
             fun pt() = PtF(g.x0 + rnd.nextFloat() * g.w, g.y0 + rnd.nextFloat() * g.h)
             val c = colors[rnd.nextInt(colors.size)]
-            val k = rnd.nextInt(26)
+            val k = rnd.nextInt(27)
             op("  step $s page $i op $k")
             try {
                 when (k) {
@@ -79,6 +81,19 @@ fun main(args: Array<String>): Unit = runBlocking {
                     23 -> { e.hitTest(i, pt(), 6f); e.hitTest(i, pt(), 16f) }
                     24 -> e.render(i, 240)
                     25 -> e.annotations(i)
+                    26 -> {
+                        // Seleção por área: mover juntos, desenhar a prévia ou apagar juntos.
+                        val a = pt(); val b = pt()
+                        val sel = e.selectArea(i, RectF(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)))
+                        if (sel != null) {
+                            e.renderSelection(i, sel.index, 2f, sel.members)
+                            when (rnd.nextInt(3)) {
+                                0 -> e.deleteAnnotation(i, sel.index, sel.members)
+                                else -> e.moveAnnotation(i, sel.index, rnd.nextFloat() * 60 - 30, rnd.nextFloat() * 60 - 30, sel.members)
+                            }
+                            e.selectionInfo(i, sel.index, sel.members)
+                        }
+                    }
                 }
             } catch (t: Throwable) {
                 op("    erro: ${t.javaClass.simpleName}: ${t.message}")

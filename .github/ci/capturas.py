@@ -352,6 +352,36 @@ def check_alive(step):
         raise SystemExit(f"O app fechou com erro durante: {step}")
 
 
+def slide_pick(out_dir, tag, button, option):
+    """Segurar o botão, deslizar até a opção sem soltar e soltar em cima: escolhe e fecha (0.7.1)."""
+    bx1, by1, bx2, by2 = bounds(button)
+    x, y = (bx1 + bx2) // 2, (by1 + by2) // 2
+    out = sh(f"input motionevent DOWN {x} {y}")
+    if "Usage" in out or "Error" in out:
+        log(f"{tag}: este Android não tem 'input motionevent'; pulando o deslizar até a opção")
+        return
+    time.sleep(1.0)
+    target = wait_for(text(option), 5)
+    if target is None:
+        sh(f"input motionevent UP {x} {y}")
+        warn(f"{tag}: segurar o botão não abriu as variações (deslizar até a opção)")
+        back()
+        return
+    tx1, ty1, tx2, ty2 = bounds(target)
+    tx, ty = (tx1 + tx2) // 2, (ty1 + ty2) // 2
+    for f in (0.3, 0.6, 0.9, 1.0):
+        sh(f"input motionevent MOVE {int(x + (tx - x) * f)} {int(y + (ty - y) * f)}")
+    shot(out_dir, f"{tag}-1b2-deslizando-ate-opcao")
+    sh(f"input motionevent UP {tx} {ty}")
+    time.sleep(1.0)
+    check_alive(f"{tag}: soltar em cima da opção")
+    if find(text(option)) is not None:
+        warn(f"{tag}: soltar em cima de '{option}' não fechou o menu")
+        back()
+    else:
+        log(f"{tag}: deslizar e soltar em '{option}' escolheu e fechou o menu")
+
+
 def annotate_page(out_dir, tag, k):
     """Segura a seta e os números para abrir as variações, desenha uma seta grossa e põe três números."""
     arrow = find(desc("Seta"))
@@ -387,6 +417,7 @@ def annotate_page(out_dir, tag, k):
     sh(f"input swipe {x1} {y1} {x2} {y2} 700")
     time.sleep(1.2)
     check_alive(f"{tag}: desenhar a seta")
+    slide_pick(out_dir, tag, arrow, "Seta pontuda")
 
     num = find(desc("Números"))
     if num is None:
@@ -442,8 +473,43 @@ def annotate_page(out_dir, tag, k):
             time.sleep(2)
             check_alive(f"{tag}: arrastar o número")
             shot(out_dir, f"{tag}-1j-numero-arrastado")
+        # Seleção por área (0.7.1): puxar um retângulo de um canto vazio pega a seta e os números.
+        sh("input keyevent KEYCODE_ESCAPE")
+        time.sleep(0.6)
+        ax, ay = at(0.04, 0.16 + 0.12 * k)
+        bx, by = at(0.80, 0.52 + 0.12 * k)
+        sh(f"input swipe {ax} {ay} {bx} {by} 900")
+        time.sleep(1.5)
+        check_alive(f"{tag}: seleção por área")
+        if wait_for(text("Apagar"), 4) is None:
+            warn(f"{tag}: a seleção por área não selecionou nada")
+        else:
+            shot(out_dir, f"{tag}-1m-selecao-por-area")
+            cx, cy = at(0.45, 0.40 + 0.12 * k)
+            dx, dy = at(0.45, 0.50 + 0.12 * k)
+            sh(f"input swipe {cx} {cy} {dx} {dy} 900")
+            time.sleep(2)
+            check_alive(f"{tag}: arrastar o grupo")
+            shot(out_dir, f"{tag}-1n-grupo-arrastado")
         tap_if(desc("Selecionar"), "desligar a seleção")
         time.sleep(0.8)
+
+    # Toque duplo sem ferramenta (0.7.1): a página 1 inteira na altura da tela.
+    before = find(desc("Página 1"))
+    if before is not None:
+        x, y = at(0.5, 0.5)
+        sh(f"input tap {x} {y} & sleep 0.12; input tap {x} {y}; wait")
+        time.sleep(2)
+        check_alive(f"{tag}: toque duplo")
+        after = find(desc("Página 1"))
+        if after is not None and bounds(after) != bounds(before):
+            log(f"{tag}: toque duplo encaixou a página ({bounds(before)} -> {bounds(after)})")
+            shot(out_dir, f"{tag}-1o-toque-duplo-altura")
+            sh(f"input tap {x} {y} & sleep 0.12; input tap {x} {y}; wait")
+            time.sleep(2)
+            check_alive(f"{tag}: toque duplo de volta")
+        else:
+            log(f"{tag}: o toque duplo não chegou a tempo pelo adb (sem erro)")
 
     # Caixa de texto: o botão Inserir precisa acender ao digitar.
     if tap_if(desc("Texto"), "o botão de texto"):

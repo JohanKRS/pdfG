@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -43,6 +44,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.johankrs.pdfg.pdf.AnnotHit
+import com.johankrs.pdfg.pdf.AnnotShape
+import com.johankrs.pdfg.pdf.LookKind
+import com.johankrs.pdfg.pdf.ShapeStyle
 import com.johankrs.pdfg.pdf.EditMode
 import com.johankrs.pdfg.pdf.MarkupKind
 import com.johankrs.pdfg.pdf.PageGeom
@@ -73,7 +77,9 @@ fun PageView(
     renderWidth: Int,
     stylusOnly: Boolean,
     onTextRequest: (Int, PtF) -> Unit,
+    onDoubleTap: (Int, Offset) -> Unit = { _, _ -> },
 ) {
+    val doubleTap by rememberUpdatedState(onDoubleTap)
     val density = LocalDensity.current
     val scale = widthPx / geom.w
     val heightPx = geom.h * scale
@@ -122,15 +128,21 @@ fun PageView(
     LaunchedEffect(released) {
         if (released) { delay(4000); selDrag = null }
     }
-    LaunchedEffect(vm.tool) { if (vm.tool != Tool.SELECT) selDrag = null }
+    // Seleção por área: o retângulo que o dedo está puxando (tela).
+    var marquee by remember(index) { mutableStateOf<Pair<Offset, Offset>?>(null) }
+    LaunchedEffect(vm.tool) { if (vm.tool != Tool.SELECT) { selDrag = null; marquee = null } }
 
     val haptic = LocalHapticFeedback.current
     val tool = vm.tool
     val gesture = when (tool) {
-        null -> Modifier
+        // Sem ferramenta: toque duplo encaixa a página na largura ou na altura da tela.
+        null -> Modifier.pointerInput(index) {
+            detectTapGestures(onDoubleTap = { o -> doubleTap(index, o) })
+        }
         // Selecionar: toque no traço do item. Com ele selecionado, arrastar o item move;
         // as bolinhas mudam o tamanho (cantos) ou as pontas (linhas e setas retas).
-        Tool.SELECT -> Modifier.pointerInput(tool, scale, geom) {
+        // Arrastar fora de um item puxa um retângulo: seleciona tudo que ele tocar.
+        Tool.SELECT -> Modifier.pointerInput(tool, scale, geom, stylusOnly) {
             fun slopFor(type: PointerType) =
                 (if (type == PointerType.Stylus) STYLUS_SLOP_DP else FINGER_SLOP_DP).dp.toPx() / scale
 
@@ -145,6 +157,12 @@ fun PageView(
                 }
                 // O próprio item (o traço, com folga de dedo), não o retângulo em volta.
                 if (AnnotHit.grabs(sel.shapes, toPage(o), GRAB_SLOP_DP.dp.toPx() / scale)) return Grab.Move
+                // Vários itens: qualquer ponto dentro do contorno leva o grupo todo.
+                if (sel.isMulti) {
+                    val a = toScreen(sel.bounds.x0, sel.bounds.y0)
+                    val b = toScreen(sel.bounds.x1, sel.bounds.y1)
+                    if (o.x in (a.x - pad)..(b.x + pad) && o.y in (a.y - pad)..(b.y + pad)) return Grab.Move
+                }
                 // Itens pequenos: qualquer ponto perto deles serve.
                 val tl = toScreen(sel.bounds.x0, sel.bounds.y0)
                 val br = toScreen(sel.bounds.x1, sel.bounds.y1)
@@ -162,11 +180,43 @@ fun PageView(
                 val sel = vm.selection?.takeIf { it.page == index && selDrag?.released != true }
                 val grab = sel?.let { grabAt(it, start) }
                 if (sel == null || grab == null) {
-                    // Toque fora: seleciona outro item (ou nenhum). Arrastar rola a página.
-                    val up = waitForUpOrCancellation() ?: return@awaitEachGesture
-                    if (hypot(up.position.x - start.x, up.position.y - start.y) < viewConfiguration.touchSlop) {
-                        up.consume()
-                        vm.selectAt(index, toPage(start), slopFor(down.type))
+                    if (stylusOnly && down.type != PointerType.Stylus) {
+                        // Só a caneta edita: o dedo toca para selecionar e arrasta para rolar.
+                        val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                        if (hypot(up.position.x - start.x, up.position.y - start.y) < viewConfiguration.touchSlop) {
+                            up.consume()
+                            vm.selectAt(index, toPage(start), slopFor(down.type))
+                        }
+                        return@awaitEachGesture
+                    }
+                    // Toque fora: seleciona outro item (ou nenhum). Arrastar puxa o retângulo
+                    // da seleção por área; dois dedos continuam rolando e dando zoom.
+                    down.consume()
+                    var end = start
+                    var pulling = false
+                    var finished = false
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        if (ev.changes.count { it.pressed } > 1) break
+                        val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!c.pressed) { finished = true; break }
+                        c.consume()
+                        end = c.position
+                        if (!pulling && hypot(end.x - start.x, end.y - start.y) > viewConfiguration.touchSlop) {
+                            pulling = true
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        if (pulling) marquee = start to end
+                    }
+                    marquee = null
+                    if (finished) {
+                        if (pulling) {
+                            val a = toPage(start)
+                            val b = toPage(end)
+                            vm.selectArea(index, RectF(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)))
+                        } else {
+                            vm.selectAt(index, toPage(start), slopFor(down.type))
+                        }
                     }
                     return@awaitEachGesture
                 }
@@ -394,24 +444,54 @@ fun PageView(
             val d = selDrag
             if (d != null && d.sel.page == index) {
                 val pr = previewRect(d)
+                // Cobre o lugar antigo com a página sem o item.
                 d.img?.let { img ->
-                    // Cobre o lugar antigo com a página sem o item…
                     drawImageIn(img.patch, toScreen(img.rect.x0, img.rect.y0), toScreen(img.rect.x1, img.rect.y1))
-                    // …e mostra o item no lugar novo (as pontas de setas viram uma linha guia).
-                    if (d.grab !is Grab.End) {
-                        val map = AnnotHit.mapper(d.sel.bounds, pr)
-                        val a = map(PtF(img.rect.x0, img.rect.y0))
-                        val b = map(PtF(img.rect.x1, img.rect.y1))
-                        drawImageIn(img.ghost, toScreen(a.x, a.y), toScreen(b.x, b.y), alpha = 0.9f)
-                    }
                 }
-                if (d.grab is Grab.End || (d.img == null && d.sel.mode == EditMode.ENDS)) {
-                    val (a, b) = previewEnds(d)
-                    drawLine(selColor, toScreen(a.x, a.y), toScreen(b.x, b.y), 3.dp.toPx(), cap = StrokeCap.Round)
+                // Mudando o tamanho ou uma ponta, o item é desenhado de novo como na criação
+                // (mesma espessura, mesma ponta de seta), sem esticar a imagem dele.
+                val redrawn = d.grab != Grab.Move && drawLookPreview(d, pr, scale, ::toScreen)
+                if (!redrawn) {
+                    // Mover (e caixa de texto, que muda de tamanho por igual): a imagem do item.
+                    d.img?.let { img ->
+                        if (d.grab !is Grab.End) {
+                            val map = AnnotHit.mapper(d.sel.bounds, pr)
+                            val a = map(PtF(img.rect.x0, img.rect.y0))
+                            val b = map(PtF(img.rect.x1, img.rect.y1))
+                            drawImageIn(img.ghost, toScreen(a.x, a.y), toScreen(b.x, b.y), alpha = 0.9f)
+                        }
+                    }
+                    if (d.grab is Grab.End || (d.img == null && d.sel.mode == EditMode.ENDS)) {
+                        val (a, b) = previewEnds(d)
+                        drawLine(selColor, toScreen(a.x, a.y), toScreen(b.x, b.y), 3.dp.toPx(), cap = StrokeCap.Round)
+                    }
                 }
                 drawSelection(d.sel.mode, pr, if (d.sel.mode == EditMode.ENDS) previewEnds(d) else null, pad, selColor, handleFill, ::toScreen)
             } else if (selHere != null) {
+                if (selHere.isMulti) {
+                    // Vários itens: um contorno fino em cada um, além do contorno do grupo.
+                    selHere.shapes.forEach { sh ->
+                        val r = AnnotHit.shapeBounds(sh)
+                        val tl = toScreen(r.x0, r.y0)
+                        val br = toScreen(r.x1, r.y1)
+                        val m = 2.dp.toPx()
+                        drawRect(
+                            selColor.copy(alpha = 0.7f), topLeft = Offset(tl.x - m, tl.y - m),
+                            size = Size(br.x - tl.x + 2 * m, br.y - tl.y + 2 * m), style = Stroke(1.5.dp.toPx()),
+                        )
+                    }
+                }
                 drawSelection(selHere.mode, selHere.bounds, selHere.ends, pad, selColor, handleFill, ::toScreen)
+            }
+            // Retângulo da seleção por área, enquanto o dedo puxa.
+            marquee?.let { (a, b) ->
+                val tl = Offset(min(a.x, b.x), min(a.y, b.y))
+                val sz = Size(kotlin.math.abs(b.x - a.x), kotlin.math.abs(b.y - a.y))
+                drawRect(selColor.copy(alpha = 0.12f), topLeft = tl, size = sz)
+                drawRect(
+                    selColor, topLeft = tl, size = sz,
+                    style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))),
+                )
             }
         }
 
@@ -489,11 +569,15 @@ private fun previewRect(d: SelDrag): RectF {
     val b = d.sel.bounds
     return when (val g = d.grab) {
         Grab.Move -> RectF(b.x0 + d.dx, b.y0 + d.dy, b.x1 + d.dx, b.y1 + d.dy)
-        is Grab.Corner -> when (g.k) {
-            0 -> RectF(min(b.x0 + d.dx, b.x1 - MIN_SIZE), min(b.y0 + d.dy, b.y1 - MIN_SIZE), b.x1, b.y1)
-            1 -> RectF(b.x0, min(b.y0 + d.dy, b.y1 - MIN_SIZE), max(b.x1 + d.dx, b.x0 + MIN_SIZE), b.y1)
-            2 -> RectF(b.x0, b.y0, max(b.x1 + d.dx, b.x0 + MIN_SIZE), max(b.y1 + d.dy, b.y0 + MIN_SIZE))
-            else -> RectF(min(b.x0 + d.dx, b.x1 - MIN_SIZE), b.y0, b.x1, max(b.y1 + d.dy, b.y0 + MIN_SIZE))
+        is Grab.Corner -> {
+            val free = when (g.k) {
+                0 -> RectF(min(b.x0 + d.dx, b.x1 - MIN_SIZE), min(b.y0 + d.dy, b.y1 - MIN_SIZE), b.x1, b.y1)
+                1 -> RectF(b.x0, min(b.y0 + d.dy, b.y1 - MIN_SIZE), max(b.x1 + d.dx, b.x0 + MIN_SIZE), b.y1)
+                2 -> RectF(b.x0, b.y0, max(b.x1 + d.dx, b.x0 + MIN_SIZE), max(b.y1 + d.dy, b.y0 + MIN_SIZE))
+                else -> RectF(min(b.x0 + d.dx, b.x1 - MIN_SIZE), b.y0, b.x1, max(b.y1 + d.dy, b.y0 + MIN_SIZE))
+            }
+            // Caixa de texto: a letra cresce junto, então a caixa muda de tamanho por igual.
+            if (d.sel.look?.kind == LookKind.TEXT) AnnotHit.uniformResize(b, free, g.k, MIN_SIZE) else free
         }
         is Grab.End -> {
             val (a, c) = previewEnds(d)
@@ -551,6 +635,59 @@ private fun DrawScope.drawSelection(
     handlePoints(mode, b, ends, pad, toScreen).forEach { h ->
         drawCircle(fill, r, h)
         drawCircle(color, r, h, style = Stroke(2.5.dp.toPx()))
+    }
+}
+
+/**
+ * O item com o tamanho ou as pontas novas, desenhado como na criação: a espessura
+ * do traço e o tamanho da ponta da seta não mudam. Retorna false quando o tipo não
+ * tem desenho próprio (aí a prévia usa a imagem do item).
+ */
+private fun DrawScope.drawLookPreview(d: SelDrag, pr: RectF, scale: Float, toScreen: (Float, Float) -> Offset): Boolean {
+    val look = d.sel.look ?: return false
+    val base = look.color.toColor()
+    // O preenchido já sai translúcido no drawShapeStyle (como no PDF).
+    val color = if (look.opacity < 1f && look.shape != ShapeStyle.FILLED) base.copy(alpha = look.opacity) else base
+    val w = max(1f, look.width * scale)
+    val head = (w * 4.5f).coerceAtLeast(16f)
+    fun o(p: PtF) = toScreen(p.x, p.y)
+    return when (look.kind) {
+        LookKind.LINE -> {
+            val arrow = look.arrow ?: return false
+            val (a, b) = previewEnds(d)
+            drawArrowStyle(arrow, o(a), o(b), color, w, head = head, fatWidth = look.fatWidth * scale)
+            true
+        }
+        LookKind.BOX, LookKind.OVAL -> {
+            // A borda fica por dentro do retângulo, como o MuPDF desenha.
+            val half = look.width / 2f
+            val tl = toScreen(pr.x0 + half, pr.y0 + half)
+            val br = toScreen(pr.x1 - half, pr.y1 - half)
+            drawShapeStyle(
+                look.kind == LookKind.OVAL, look.shape ?: ShapeStyle.OUTLINE, tl,
+                Size(max(1f, br.x - tl.x), max(1f, br.y - tl.y)), color, w,
+            )
+            true
+        }
+        LookKind.PEN, LookKind.PATH_ARROW -> {
+            val strokes = d.sel.shapes.filterIsInstance<AnnotShape.Strokes>().flatMap { it.strokes }
+            if (strokes.isEmpty()) return false
+            val map = AnnotHit.mapper(d.sel.bounds, pr)
+            strokes.forEach { pts ->
+                val sp = pts.map { o(map(it)) }
+                if (look.kind == LookKind.PATH_ARROW) {
+                    drawPathArrow(sp, color, w, head = head)
+                } else if (sp.size > 1) {
+                    val path = Path().apply {
+                        moveTo(sp[0].x, sp[0].y)
+                        for (k in 1 until sp.size) lineTo(sp[k].x, sp[k].y)
+                    }
+                    drawPath(path, color, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
+            }
+            true
+        }
+        else -> false
     }
 }
 
