@@ -16,6 +16,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.johankrs.pdfg.data.AppData
 import com.johankrs.pdfg.data.AppStore
+import com.johankrs.pdfg.diag.CrashLog
 import com.johankrs.pdfg.data.DocFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -310,9 +311,11 @@ object Backup {
         return try {
             val msg = performBackup(ctx)
             AppStore.updateSettings { it.copy(lastBackupAt = System.currentTimeMillis(), lastBackupStatus = msg) }
+            CrashLog.note("Backup: $msg")
             true
         } catch (t: Throwable) {
             Log.e(TAG, "Falha no backup", t)
+            CrashLog.noteError("fazer o backup", t)
             val why = when (t) {
                 is SecurityException, is FileNotFoundException ->
                     "O app perdeu o acesso ao arquivo de backup. Escolha o arquivo de novo."

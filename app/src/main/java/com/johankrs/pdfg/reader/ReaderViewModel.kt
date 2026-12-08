@@ -36,6 +36,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
+import com.johankrs.pdfg.diag.CrashLog
 import java.io.File
 import java.io.FileOutputStream
 
@@ -142,6 +145,36 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     private var opened = false
     private var autosaveJob: Job? = null
 
+    /**
+     * Quando o Android avisa que a memória está acabando, o app solta o que
+     * dá para refazer depois (imagens das páginas e páginas em cache), em vez
+     * de correr o risco de ser fechado no meio do estudo.
+     */
+    private val memoryCallbacks = object : ComponentCallbacks2 {
+        @Suppress("DEPRECATION")
+        override fun onTrimMemory(level: Int) {
+            when {
+                level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                    level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
+                    bitmapCache.evictAll()
+                    val e = engine ?: return
+                    viewModelScope.launch { runCatching { e.trimMemory() } }
+                }
+                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ->
+                    bitmapCache.trimToSize(bitmapCache.maxSize() / 2)
+            }
+        }
+        override fun onConfigurationChanged(newConfig: Configuration) {}
+        @Deprecated("Deprecated in Java")
+        override fun onLowMemory() {
+            bitmapCache.evictAll()
+        }
+    }
+
+    init {
+        app.registerComponentCallbacks(memoryCallbacks)
+    }
+
     fun open(target: Uri) {
         if (opened) return
         opened = true
@@ -152,6 +185,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 pendingClose?.join()
                 val ctx = getApplication<Application>()
                 title = displayName(target)
+                CrashLog.note("Abrindo \"$title\"")
+                val t0 = System.currentTimeMillis()
                 val work = withContext(Dispatchers.IO) { copyToWorkFile(target) }
                 val e = PdfEngine.open(work)
                 engine = e
@@ -163,8 +198,10 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 if (last in pages.indices && last > 0) scrollRequests.trySend(last)
                 startAutosave()
                 Log.i(tag, "Aberto: ${pages.size} páginas (${ctx.packageName})")
+                CrashLog.note("Aberto: ${pages.size} págs, ${work.length() / (1024 * 1024)} MB, em ${System.currentTimeMillis() - t0} ms")
             } catch (t: Throwable) {
                 Log.e(tag, "Falha ao abrir", t)
+                CrashLog.noteError("abrir o PDF", t)
                 state = LoadState.Failed(t.message ?: "Não foi possível abrir o PDF.")
             }
         }
@@ -235,6 +272,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             e.render(page, width).also { bitmapCache.put(key, it) }
         } catch (t: Throwable) {
             Log.e(tag, "Falha ao renderizar página $page", t)
+            CrashLog.noteError("mostrar a pág. ${page + 1}", t)
             null
         }
     }
@@ -265,6 +303,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 if (page != null) invalidatePage(page)
             } catch (t: Throwable) {
                 Log.e(tag, "Falha: $what", t)
+                CrashLog.noteError(what + (page?.let { " (pág. ${it + 1})" } ?: ""), t)
                 messages.trySend("Não foi possível $what.")
             }
             refreshHistory()
@@ -466,6 +505,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         saveMutex.withLock {
             if (target == null && !dirty && auto) return@withLock true
             saving = true
+            val t0 = System.currentTimeMillis()
             try {
                 // A trava impede o backup de ler o arquivo no meio desta gravação.
                 val work = DocFiles.lock(uri.toString()).withLock { e.saveWork() }
@@ -485,10 +525,12 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 dirty = false
                 needsSaveAs = false
                 lastSavedAt = System.currentTimeMillis()
+                CrashLog.note("Salvo (${if (auto) "automático" else "manual"}) em ${lastSavedAt - t0} ms")
                 if (!auto) messages.trySend("Salvo.")
                 true
             } catch (t: Throwable) {
                 Log.e(tag, "Falha ao salvar", t)
+                CrashLog.noteError("salvar", t)
                 if (t is SecurityException || t is java.io.FileNotFoundException) {
                     needsSaveAs = true
                     messages.trySend("Este arquivo não pode ser alterado aqui. Use \"Salvar como\".")
@@ -545,6 +587,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        runCatching { getApplication<Application>().unregisterComponentCallbacks(memoryCallbacks) }
+        CrashLog.note("Fechando o documento")
         val e = engine
         engine = null
         autosaveJob?.cancel()

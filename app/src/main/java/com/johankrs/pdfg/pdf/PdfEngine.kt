@@ -130,6 +130,9 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
         pages.clear()
     }
 
+    /** Pouca memória no aparelho: solta páginas e textos em cache (são recarregados quando preciso). */
+    suspend fun trimMemory() = onDoc { dropCaches() }
+
     /** Executa uma alteração como uma operação do histórico (desfazível). */
     private inline fun <T> operation(name: String, block: () -> T): T {
         doc.beginOperation(name)

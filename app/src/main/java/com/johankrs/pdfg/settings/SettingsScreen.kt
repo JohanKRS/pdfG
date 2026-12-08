@@ -59,6 +59,7 @@ import com.johankrs.pdfg.data.Settings
 import com.johankrs.pdfg.data.Shortcut
 import com.johankrs.pdfg.data.ShortcutAction
 import com.johankrs.pdfg.data.defaultShortcuts
+import com.johankrs.pdfg.diag.DiagnosticsCard
 import com.johankrs.pdfg.reader.ColorDot
 import com.johankrs.pdfg.ui.AppIconSection
 import com.johankrs.pdfg.ui.KeyCap
@@ -158,16 +159,17 @@ fun SettingsScreen(onBack: () -> Unit) {
                 val backup: @Composable () -> Unit = { PdCard(Modifier.fillMaxWidth()) { BackupSection() } }
                 val shortcuts: @Composable () -> Unit = { ShortcutsCard(s) { captureFor = it } }
                 val icon: @Composable () -> Unit = { PdCard(Modifier.fillMaxWidth()) { AppIconSection() } }
+                val diag: @Composable () -> Unit = { DiagnosticsCard() }
 
                 if (wide) {
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         CardColumn(Modifier.weight(1f)) { autosave(); screen(); stylus(); theme() }
                         CardColumn(Modifier.weight(1f)) { backup(); colors() }
-                        CardColumn(Modifier.weight(1f)) { shortcuts(); icon() }
+                        CardColumn(Modifier.weight(1f)) { shortcuts(); icon(); diag() }
                     }
                 } else {
                     CardColumn(Modifier.fillMaxWidth()) {
-                        autosave(); screen(); theme(); backup(); colors(); stylus(); shortcuts(); icon()
+                        autosave(); screen(); theme(); backup(); colors(); stylus(); shortcuts(); icon(); diag()
                     }
                 }
             }

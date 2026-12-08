@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.johankrs.pdfg.diag.CrashReportPrompt
 import com.johankrs.pdfg.library.LibraryScreen
 import com.johankrs.pdfg.reader.ReaderScreen
 import com.johankrs.pdfg.reader.ReaderViewModel
@@ -91,6 +92,8 @@ private fun AppRoot(externalUri: String?, onExternalConsumed: () -> Unit) {
         }
         // Configurações abrem POR CIMA do leitor: o documento continua aberto por baixo.
         if (showSettings) SettingsScreen(onBack = { showSettings = false })
+        // Se o app fechou sozinho da última vez, oferece enviar o relatório.
+        CrashReportPrompt()
     }
 }
 

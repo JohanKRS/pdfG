@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.4.0] - 2026-12-08
+
+### Importante: desinstale a versão anterior uma vez
+- O APK agora é assinado com uma chave nova, guardada só nos segredos do GitHub
+  (a antiga ficava visível no repositório, que é público).
+- Por isso, antes de instalar esta versão, desinstale o pedefe do tablet. Os PDFs e as anotações
+  salvas neles não são afetados. Recentes, marcadores e ajustes voltam com "Restaurar backup",
+  se o backup estava ligado.
+
+### Mais leve e mais rápido
+- O APK de release agora é otimizado pelo R8: tira o código que o app não usa e otimiza o resto.
+  O APK fica bem menor e o app carrega muito menos código na memória.
+- Os testes automáticos no emulador agora rodam sobre esse mesmo APK otimizado.
+
+### Novo: relatório de erros
+- Se o app fechar sozinho, na abertura seguinte ele oferece enviar um relatório (WhatsApp, e-mail…).
+  Ele cobre também erros no motor de PDF, falta de memória e travamentos (Android 11 ou mais novo).
+- O relatório tem só informações técnicas e os nomes dos PDFs abertos, nada do conteúdo.
+- Ajustes → Relatórios de erro: reenviar o último relatório ou enviar um diagnóstico.
+
+### Estabilidade
+- Quando o tablet avisa que a memória está acabando, o app libera as imagens das páginas
+  e o cache do PDF, em vez de arriscar ser fechado.
+- Uma falha nos testes automáticos agora sempre impede a publicação da release.
+
 ## [0.3.0] - 2026-12-08
 
 ### Novo visual (layout D3 aprovado)

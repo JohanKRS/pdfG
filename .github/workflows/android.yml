@@ -34,32 +34,57 @@ jobs:
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "Versão: $V"
 
+      - name: Chave de assinatura (segredos do GitHub)
+        env:
+          PEDEFE_KEYSTORE: ${{ secrets.PEDEFE_KEYSTORE }}
+          PEDEFE_KEYSTORE_PASSWORD: ${{ secrets.PEDEFE_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$PEDEFE_KEYSTORE" ] || [ -z "$PEDEFE_KEYSTORE_PASSWORD" ]; then
+            echo "::error title=Falta a chave de assinatura::Cadastre os segredos PEDEFE_KEYSTORE e PEDEFE_KEYSTORE_PASSWORD em Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          echo "$PEDEFE_KEYSTORE" | base64 -d > "$RUNNER_TEMP/pedefe-release.jks"
+          echo "PEDEFE_KEYSTORE_FILE=$RUNNER_TEMP/pedefe-release.jks" >> "$GITHUB_ENV"
+
       - name: Compilar APK
+        env:
+          PEDEFE_KEYSTORE_PASSWORD: ${{ secrets.PEDEFE_KEYSTORE_PASSWORD }}
         run: |
           set -o pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease assembleDebugAndroidTest 2>&1 | tee build.log
+          ./gradlew --no-daemon assembleRelease 2>&1 | tee build.log
 
       - name: Mostrar erros de compilação
         if: failure()
         run: |
-          grep -E '^e: |error:|What went wrong|FAILURE|Could not' build.log | head -80 > errors.txt || true
+          [ -f build.log ] || exit 0
+          grep -E '^e: |error:|ERROR:|What went wrong|FAILURE|Could not|Missing class' build.log | head -80 > errors.txt || true
           if [ -s errors.txt ]; then
             MSG=$(sed -e 's/%/%25/g' errors.txt | sed -e ':a;N;$!ba;s/\n/%0A/g')
             echo "::error title=Falha na compilação::$MSG"
           fi
 
-      - name: Renomear APK
+      - name: Conferir assinatura e renomear APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk "out/pedefe-${VERSION_NAME}.apk"
+          APK="out/pedefe-${VERSION_NAME}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          "$APKSIGNER" verify --print-certs "$APK" | tee cert.txt
+          # Só publica APK assinado com a chave do pedefe (nunca com chave de debug).
+          if ! grep -qi "SHA-256 digest: ffe19d9b23ca0897804b14f57430947bbe9dd400d092fe88e4293f6883275406" cert.txt; then
+            echo "::error title=Assinatura errada::O APK não está assinado com a chave do pedefe."
+            exit 1
+          fi
+          ls -l "$APK"
+          echo "::notice title=Tamanho do APK::$(du -h "$APK" | cut -f1)"
 
       - uses: actions/upload-artifact@v4
         with:
           name: apk
           path: out/*.apk
 
-  # Testes do motor de PDF num emulador Android de verdade.
+  # Testes num emulador Android de verdade, sobre o APK de release otimizado (R8).
   test:
     runs-on: ubuntu-latest
     steps:
@@ -85,13 +110,14 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: chmod +x gradlew && ./gradlew --no-daemon connectedDebugAndroidTest 2>&1 | tee test.log
+          # bash com pipefail: sem isso, o "| tee" escondia uma falha dos testes.
+          script: chmod +x gradlew && bash -o pipefail -c "./gradlew --no-daemon connectedReleaseAndroidTest -Ppedefe.debugSigning=true -Ppedefe.extraAbi=x86_64 2>&1 | tee test.log"
 
       - name: Mostrar falhas dos testes
         if: failure()
         run: |
           {
-            grep -E '^e: |FAILED|What went wrong|Exception|AssertionError' test.log | head -40 || true
+            grep -E '^e: |FAILED|What went wrong|Exception|AssertionError|Missing class|ERROR:' test.log | head -40 || true
             for f in app/build/outputs/androidTest-results/connected/*/*.xml app/build/outputs/androidTest-results/connected/*.xml; do
               [ -f "$f" ] && grep -A3 '<failure' "$f" | head -40
             done
