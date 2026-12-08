@@ -263,8 +263,43 @@ def set_screen(tag, want, dpi):
     node = next(root.iter("node"), None) if root is not None else None
     bounds = node.get("bounds") if node is not None else "?"
     log(f"{tag}: tela agora {bounds} ({sh('wm size').strip()})")
-    if f"[{w},{h}]" not in bounds:
+    # A barra de navegação do Android fica fora da área do app (por isso a altura é um pouco menor).
+    nums = [int(x) for x in re.findall(r"\d+", bounds)]
+    if len(nums) != 4 or nums[2] != w or not (h - 200 <= nums[3] <= h):
         warn(f"{tag}: a tela ficou {bounds}, esperava {w}x{h}")
+
+
+def push_docs(tmp, docs):
+    """Copia os PDFs para a pasta do app (Android/data/<pacote>/files).
+
+    No Android 11 o shell não tem acesso a essa pasta, então usamos o adb como root
+    (o emulador permite) e gravamos direto no armazenamento interno, com o dono e o
+    grupo da pasta do app, para o app conseguir ler.
+    """
+    log(adb("root").strip())
+    adb("wait-for-device", timeout=120)
+    time.sleep(3)
+    if sh("id -u").strip() != "0":
+        warn("o adb não virou root; os PDFs não serão copiados")
+        return
+    base = f"/data/media/0/Android/data/{PKG}"
+    lower = f"{base}/files"
+    owner = sh(f"stat -c %u:%g '{lower}'").strip()
+    log(f"pasta do app: {lower} ({owner})")
+    if not re.fullmatch(r"\d+:\d+", owner):
+        warn(f"a pasta do app não existe: {owner}")
+        return
+    for name in docs:
+        dest = f"{lower}/{name}"
+        log(adb("push", os.path.join(tmp, name), dest).strip())
+        sh(f"chown {owner} '{dest}'")
+        sh(f"chmod 660 '{dest}'")
+    sh(f"restorecon -R '{base}'")
+    listing = sh(f"ls -lZ '{lower}'")
+    log(listing)
+    for name in docs:
+        if name not in listing:
+            warn(f"o PDF {name} não foi copiado para o emulador")
 
 
 def open_pdf(name):
@@ -303,19 +338,12 @@ def main():
     sh("settings put system screen_off_timeout 1800000")
     sh("input keyevent 224")  # acorda a tela
     sh("wm dismiss-keyguard")
-    # Abre o app uma vez: ele cria a própria pasta no armazenamento (o shell não pode criá-la no Android 11).
+    # Abre o app uma vez: ele cria a própria pasta no armazenamento.
     log(sh(f"am start -W -n {ACTIVITY}"))
     time.sleep(4)
     check_alive("primeira abertura")
-    log(sh(f"ls -ld '{REMOTE_DIR}'"))
-    for name in docs:
-        log(adb("push", os.path.join(tmp, name), f"{REMOTE_DIR}/{name}"))
-    listing = sh(f"ls -l '{REMOTE_DIR}'")
-    log(listing)
-    for name in docs:
-        if name not in listing:
-            warn(f"o PDF {name} não foi copiado para o emulador")
     sh(f"am force-stop {PKG}")
+    push_docs(tmp, docs)
 
     # Os outros PDFs entram na lista de recentes; o CTB fica por último (é o "Continuar lendo").
     for name in ["Resoluções do CONTRAN (compilado).pdf", "Fiscalização de cargas.pdf"]:
