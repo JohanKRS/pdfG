@@ -8,6 +8,7 @@ import com.artifex.mupdf.fitz.PDFDocument
 import com.artifex.mupdf.fitz.PDFAnnotation
 import com.artifex.mupdf.fitz.Rect
 import com.johankrs.pdfg.pdf.ArrowStyle
+import com.johankrs.pdfg.pdf.EditMode
 import com.johankrs.pdfg.pdf.MarkupKind
 import com.johankrs.pdfg.pdf.PdfEngine
 import com.johankrs.pdfg.pdf.PtF
@@ -17,6 +18,8 @@ import com.johankrs.pdfg.pdf.ShapeStyle
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -193,6 +196,90 @@ class PdfEngineTest {
         assertEquals(3, again.maxNumber(0))
         assertEquals(1 + 6, again.annotations(0).size)
         assertEquals(page1, again.annotations(1).size)
+        again.close()
+    }
+
+    @Test
+    fun selectByStrokeMoveAndResize(): Unit = runBlocking {
+        val f = samplePdf("mover.pdf", 1)
+        val e = PdfEngine.open(f)
+
+        // Traço diagonal: o canto vazio do retângulo em volta NÃO seleciona; o traço, sim.
+        e.addInk(0, listOf(PtF(100f, 100f), PtF(200f, 200f), PtF(300f, 300f)), 0xFFE53935, 2f)
+        assertNull("canto vazio em volta da curva não pode selecionar", e.hitTest(0, PtF(290f, 110f), 4f))
+        val ink = e.hitTest(0, PtF(201f, 199f), 4f)
+        assertNotNull("tocar no traço seleciona", ink)
+        assertEquals(EditMode.BOX, ink!!.mode)
+
+        // Mover (e desfazer/refazer).
+        e.moveAnnotation(0, ink.index, 50f, 20f)
+        val moved = e.selectionInfo(0, ink.index)!!
+        assertEquals(ink.bounds.x0 + 50f, moved.bounds.x0, 1f)
+        assertEquals(ink.bounds.y0 + 20f, moved.bounds.y0, 1f)
+        assertNull("o lugar antigo fica vazio", e.hitTest(0, PtF(105f, 105f), 3f))
+        assertNotNull("o traço está no lugar novo", e.hitTest(0, PtF(251f, 219f), 4f))
+        e.undo()
+        assertEquals(ink.bounds.x0, e.selectionInfo(0, ink.index)!!.bounds.x0, 1f)
+        e.redo()
+        assertEquals(ink.bounds.x0 + 50f, e.selectionInfo(0, ink.index)!!.bounds.x0, 1f)
+
+        // Quadrado (contorno): o miolo não seleciona; a borda, sim. Redimensionar pelo canto.
+        e.addShape(0, ShapeKind.RECT, PtF(100f, 400f), PtF(200f, 450f), 0xFF1E88E5, 2f)
+        assertNull("miolo do quadrado vazado não seleciona", e.hitTest(0, PtF(150f, 425f), 4f))
+        val sq = e.hitTest(0, PtF(100f, 425f), 4f)!!
+        assertEquals(EditMode.BOX, sq.mode)
+        e.resizeAnnotation(0, sq.index, sq.bounds, RectF(sq.bounds.x0, sq.bounds.y0, 300f, 500f))
+        val big = e.selectionInfo(0, sq.index)!!.bounds
+        assertEquals(300f, big.x1, 3f)
+        assertEquals(500f, big.y1, 3f)
+
+        // Linha/seta reta: mover uma ponta.
+        e.addShape(0, ShapeKind.ARROW, PtF(100f, 600f), PtF(300f, 600f), 0xFF43A047, 2f, arrow = ArrowStyle.OPEN)
+        val line = e.hitTest(0, PtF(200f, 601f), 4f)!!
+        assertEquals(EditMode.ENDS, line.mode)
+        e.setLineEnds(0, line.index, PtF(100f, 600f), PtF(300f, 700f))
+        assertEquals(700f, e.selectionInfo(0, line.index)!!.ends!!.second.y, 1f)
+
+        // Seta grossa: guarda as pontas, acompanha a ponta movida e anda inteira.
+        e.addShape(0, ShapeKind.ARROW, PtF(350f, 100f), PtF(500f, 100f), 0xFF43A047, 3f, arrow = ArrowStyle.FAT)
+        val fat = e.hitTest(0, PtF(450f, 100f), 2f)!!
+        assertEquals(EditMode.ENDS, fat.mode)
+        e.setLineEnds(0, fat.index, PtF(350f, 100f), PtF(500f, 250f))
+        val fat2 = e.selectionInfo(0, fat.index)!!
+        assertTrue("a seta grossa acompanhou a ponta: ${fat2.bounds}", fat2.bounds.y1 > 240f)
+        e.moveAnnotation(0, fat.index, 0f, 100f)
+        assertEquals(200f, e.selectionInfo(0, fat.index)!!.ends!!.first.y, 1f)
+
+        // Texto em negrito continua em negrito depois de mover e redimensionar.
+        e.addText(0, RectF(350f, 400f, 550f, 440f), "Art. 280 do CTB", 14f, 0xFF000000, bold = true, italic = false)
+        val txt = e.hitTest(0, PtF(400f, 420f), 4f)!!
+        e.moveAnnotation(0, txt.index, 0f, 50f)
+        e.resizeAnnotation(0, txt.index, e.selectionInfo(0, txt.index)!!.bounds, RectF(350f, 450f, 580f, 520f))
+        assertEquals("Helvetica-Bold", e.freeTextFont(0, txt.index))
+
+        // Número: o círculo e o número andam juntos.
+        e.addNumber(0, PtF(100f, 780f), 1, "1", 0xFFE53935, 11f)
+        val num = e.hitTest(0, PtF(100f, 780f), 4f)!!
+        assertEquals(EditMode.MOVE, num.mode)
+        e.moveAnnotation(0, num.index, 100f, 0f)
+        val after = e.annotations(0).filter { it.bounds.x0 > 150f && it.bounds.y0 > 740f }
+        assertEquals("círculo e número foram juntos", 2, after.size)
+
+        // Prévia do arraste: o item sozinho (com algo desenhado) e a página sem ele.
+        val imgs = e.renderSelection(0, num.index, 2f)
+        assertNotNull(imgs)
+        val g = imgs!!.ghost
+        var opaque = 0
+        for (y in 0 until g.height step 2) for (x in 0 until g.width step 2) if (Color.alpha(g.getPixel(x, y)) > 128) opaque++
+        assertTrue("a prévia do item deveria ter algo desenhado", opaque > 0)
+        assertEquals(g.width, imgs.patch.width)
+
+        // Sobrevive a salvar e reabrir.
+        e.saveWork()
+        e.close()
+        val again = PdfEngine.open(f)
+        assertEquals(300f, again.selectionInfo(0, sq.index)!!.bounds.x1, 3f)
+        assertEquals(200f, again.selectionInfo(0, fat.index)!!.ends!!.first.y, 1f)
         again.close()
     }
 

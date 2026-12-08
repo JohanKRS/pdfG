@@ -18,13 +18,17 @@ import androidx.lifecycle.viewModelScope
 import com.johankrs.pdfg.PdfgApp
 import com.johankrs.pdfg.data.AppStore
 import com.johankrs.pdfg.data.DocFiles
+import com.johankrs.pdfg.pdf.AnnotShape
 import com.johankrs.pdfg.pdf.ArrowStyle
+import com.johankrs.pdfg.pdf.EditMode
 import com.johankrs.pdfg.pdf.MarkupKind
 import com.johankrs.pdfg.pdf.PageGeom
 import com.johankrs.pdfg.pdf.PdfEngine
 import com.johankrs.pdfg.pdf.PtF
 import com.johankrs.pdfg.pdf.QuadF
 import com.johankrs.pdfg.pdf.RectF
+import com.johankrs.pdfg.pdf.SelImages
+import com.johankrs.pdfg.pdf.SelInfo
 import com.johankrs.pdfg.pdf.ShapeKind
 import com.johankrs.pdfg.pdf.ShapeStyle
 import kotlinx.coroutines.Dispatchers
@@ -86,7 +90,20 @@ fun sequenceLabel(n: Int, letters: Boolean): String {
     return sb.reverse().toString()
 }
 
-data class Selection(val page: Int, val index: Int, val bounds: RectF)
+/**
+ * Anotação selecionada. [mode] diz o que dá para fazer (arrastar, cantos, pontas),
+ * [ends] são as pontas de linhas e setas retas e [shapes] o traço, para pegar o item com o dedo.
+ */
+data class Selection(
+    val page: Int,
+    val index: Int,
+    val bounds: RectF,
+    val mode: EditMode = EditMode.NONE,
+    val ends: Pair<PtF, PtF>? = null,
+    val shapes: List<AnnotShape> = emptyList(),
+)
+
+private fun SelInfo.toSelection(page: Int) = Selection(page, index, bounds, mode, ends, shapes)
 data class SearchHit(val page: Int, val quads: List<QuadF>, val snippet: String = "")
 
 sealed interface LoadState {
@@ -498,12 +515,65 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         edit(page, "inserir o texto") { it.addText(page, rect, text, size, color, bold, italic) }
     }
 
+    /**
+     * Seleciona o que está sob o dedo: precisa tocar o traço de verdade (com a folga [slop],
+     * em pontos da página), não o retângulo em volta de uma curva.
+     */
     fun selectAt(page: Int, p: PtF, slop: Float) {
         val e = engine ?: return
         viewModelScope.launch {
-            val list = runCatching { e.annotations(page) }.getOrDefault(emptyList())
-            val hit = list.filter { it.bounds.contains(p, slop) }.minByOrNull { it.bounds.area }
-            selection = hit?.let { Selection(page, it.index, it.bounds) }
+            val hit = runCatching { e.hitTest(page, p, slop) }.getOrNull()
+            selection = hit?.toSelection(page)
+            if (hit != null && hit.mode != EditMode.NONE && !AppStore.settings.moveHintShown) {
+                AppStore.updateSettings { it.copy(moveHintShown = true) }
+                messages.trySend("Dica: arraste o item para mover. As bolinhas mudam o tamanho ou as pontas.")
+            }
+        }
+    }
+
+    /** Arrasta a seleção por [dx], [dy] pontos da página. */
+    fun moveSelection(dx: Float, dy: Float) =
+        editSelection("mover") { e, s -> e.moveAnnotation(s.page, s.index, dx, dy) }
+
+    /** Redimensiona a seleção para ocupar [to]. */
+    fun resizeSelection(to: RectF) =
+        editSelection("mudar o tamanho") { e, s -> e.resizeAnnotation(s.page, s.index, s.bounds, to) }
+
+    /** Novas pontas da linha/seta selecionada. */
+    fun setSelectionEnds(a: PtF, b: PtF) =
+        editSelection("mover a ponta") { e, s -> e.setLineEnds(s.page, s.index, a, b) }
+
+    private fun editSelection(what: String, block: suspend (PdfEngine, Selection) -> Unit) {
+        val s = selection ?: return
+        val e = engine ?: return
+        viewModelScope.launch {
+            try {
+                block(e, s)
+                dirty = true
+                invalidatePage(s.page)
+                // Continua selecionado, no lugar novo.
+                val now = e.selectionInfo(s.page, s.index)?.toSelection(s.page)
+                if (selection?.let { it.page == s.page && it.index == s.index } == true) selection = now
+            } catch (t: Throwable) {
+                Log.e(tag, "Falha: $what", t)
+                CrashLog.noteError("$what (pág. ${s.page + 1})", t)
+                messages.trySend("Não foi possível $what.")
+                selection = null
+            }
+            refreshHistory()
+        }
+    }
+
+    /** Imagens para a prévia do arraste (o item e o pedaço da página sem ele). */
+    suspend fun selectionImages(s: Selection, pxPerPoint: Float): SelImages? {
+        val e = engine ?: return null
+        return try {
+            e.renderSelection(s.page, s.index, pxPerPoint)
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Log.e(tag, "selectionImages", t)
+            null
         }
     }
 

@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.7.0] - 2026-12-08
+
+### Arrastar e mudar o tamanho do que você marcou
+- Com "Selecionar", toque no item e arraste para mover. Funciona com caneta,
+  marca-texto livre, setas, quadrados, círculos, caixas de texto, notas e números.
+- Bolinhas nos cantos mudam o tamanho (caneta, seta curva, quadrado, círculo, texto).
+- Em linhas e setas retas, as bolinhas ficam nas pontas: puxe uma ponta para mudar
+  a direção e o comprimento. A seta grossa e a pontuda refazem a ponta sozinhas.
+- O número em sequência anda junto com o círculo.
+- Enquanto arrasta, o item aparece no lugar novo e some do lugar antigo.
+- Texto em negrito ou itálico continua assim depois de mover ou mudar o tamanho.
+- Desfazer volta o item para onde estava.
+- Marcações presas ao texto (marca-texto normal, sublinhado, riscado) seguem só
+  podendo ser apagadas: elas acompanham as linhas do texto.
+
+### Seleção precisa
+- Para selecionar, é preciso tocar no traço de verdade, e não no retângulo em volta.
+  Uma linha curva não "ocupa" mais a área toda ao redor dela, e um quadrado ou
+  círculo vazado se seleciona pela borda (dá para tocar no que está dentro dele).
+- Com a caneta (stylus) a folga é menor, para escolher com precisão.
+- Depois de selecionado, dá para arrastar o item pelo traço ou, em quadrados e
+  círculos, pelo meio. Itens pequenos podem ser pegos em qualquer ponto perto deles.
+
 ## [0.6.0] - 2026-12-08
 
 ### Segure o botão para ver as variações

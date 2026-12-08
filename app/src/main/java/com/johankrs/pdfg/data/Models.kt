@@ -108,6 +108,8 @@ data class Settings(
     val textSizeIndex: Int = 1,
     /** A dica "segure o botão para ver as variações" já apareceu. */
     val toolOptionsHintShown: Boolean = false,
+    /** A dica "arraste o item para mover" já apareceu. */
+    val moveHintShown: Boolean = false,
 )
 
 @Serializable

@@ -103,6 +103,8 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
 
         private const val KEY_STEP = "PdfgStep"
         private const val KEY_GROUP = "PdfgGroup"
+        /** Seta grossa/pontuda: [ax, ay, bx, by, largura, 0 = grossa | 1 = pontuda]. */
+        private const val KEY_ARROW = "PdfgArrow"
 
         /** Cor clara (amarelo, branco…): o número vai escuro por cima. */
         private fun isLight(argb: Long): Boolean {
@@ -408,6 +410,8 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
             an.setColor(rgb(color))
             putColor(an, "IC", color)
             an.setBorderWidth(1f)
+            // Guarda as pontas para poder mover cada uma depois (o polígono é refeito).
+            putArrowEnds(an, a, b, w, style)
             an.update()
             return
         }
@@ -428,6 +432,243 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
         an.setBorderWidth(width)
         if (style == ArrowStyle.DASHED) dashed(an, width)
         an.update()
+    }
+
+    // ---------------- Seleção precisa, mover e redimensionar ----------------
+
+    private fun pts(arr: Array<Point>?): List<PtF> = arr.orEmpty().map { PtF(it.x, it.y) }
+
+    private fun isMarkup(type: Int) = type == PDFAnnotation.TYPE_HIGHLIGHT || type == PDFAnnotation.TYPE_UNDERLINE ||
+        type == PDFAnnotation.TYPE_SQUIGGLY || type == PDFAnnotation.TYPE_STRIKE_OUT
+
+    private fun boundsOf(a: PDFAnnotation): RectF = a.bounds.let { RectF(it.x0, it.y0, it.x1, it.y1) }
+
+    /** Forma real da anotação (o traço), para a seleção não pegar o retângulo em volta. */
+    private fun shapeOf(a: PDFAnnotation): AnnotShape {
+        val t = a.type
+        return when (t) {
+            PDFAnnotation.TYPE_INK -> AnnotShape.Strokes(a.inkList.orEmpty().map { pts(it) }, a.borderWidth)
+            PDFAnnotation.TYPE_LINE -> AnnotShape.Strokes(listOf(pts(a.line)), a.borderWidth)
+            PDFAnnotation.TYPE_POLY_LINE -> AnnotShape.Strokes(listOf(pts(a.vertices)), a.borderWidth)
+            PDFAnnotation.TYPE_POLYGON -> AnnotShape.Area(pts(a.vertices))
+            PDFAnnotation.TYPE_SQUARE, PDFAnnotation.TYPE_CIRCLE -> {
+                val r = a.rect
+                val ic = a.getObject().get("IC")
+                AnnotShape.Box(
+                    RectF(r.x0, r.y0, r.x1, r.y1), a.borderWidth,
+                    filled = !ic.isNull && ic.size() > 0, oval = t == PDFAnnotation.TYPE_CIRCLE,
+                )
+            }
+            else -> if (isMarkup(t)) AnnotShape.Quads(a.quadPoints.orEmpty().map { it.toQuadF() })
+            else AnnotShape.Block(boundsOf(a))
+        }
+    }
+
+    private fun arrowEnds(a: PDFAnnotation): FloatArray? = runCatching {
+        val o = a.getObject().get(KEY_ARROW)
+        if (o.isNull || o.size() < 6) null else FloatArray(6) { o.get(it).asFloat() }
+    }.getOrNull()
+
+    private fun putArrowEnds(an: PDFAnnotation, a: PtF, b: PtF, w: Float, style: ArrowStyle) {
+        val arr = doc.newArray()
+        listOf(a.x, a.y, b.x, b.y, w, if (style == ArrowStyle.POINTY) 1f else 0f).forEach { arr.push(doc.newReal(it)) }
+        an.getObject().put(KEY_ARROW, arr)
+    }
+
+    /** As anotações que andam juntas com a de índice [index] (o círculo e o número). */
+    private fun groupMembers(list: Array<PDFAnnotation>, index: Int): List<PDFAnnotation> {
+        val g = groupOf(list[index]) ?: return listOf(list[index])
+        return list.filter { groupOf(it) == g }
+    }
+
+    private fun safeShape(a: PDFAnnotation): AnnotShape =
+        runCatching { shapeOf(a) }.getOrElse { AnnotShape.Block(boundsOf(a)) }
+
+    private fun selInfo(list: Array<PDFAnnotation>, index: Int): SelInfo {
+        val a = list[index]
+        val members = groupMembers(list, index)
+        val bounds = members.map { boundsOf(it) }.reduce { x, y -> AnnotHit.union(x, y) }
+        val shapes = members.map { safeShape(it) }
+        if (members.size > 1) return SelInfo(index, bounds, EditMode.MOVE, shapes = shapes)
+        return when (a.type) {
+            PDFAnnotation.TYPE_LINE -> {
+                val l = pts(a.line)
+                if (l.size >= 2) SelInfo(index, bounds, EditMode.ENDS, l[0] to l[1], shapes)
+                else SelInfo(index, bounds, EditMode.MOVE, shapes = shapes)
+            }
+            PDFAnnotation.TYPE_POLYGON -> {
+                val e = arrowEnds(a)
+                if (e != null) SelInfo(index, bounds, EditMode.ENDS, PtF(e[0], e[1]) to PtF(e[2], e[3]), shapes)
+                else SelInfo(index, bounds, EditMode.BOX, shapes = shapes)
+            }
+            PDFAnnotation.TYPE_INK, PDFAnnotation.TYPE_POLY_LINE, PDFAnnotation.TYPE_SQUARE,
+            PDFAnnotation.TYPE_CIRCLE, PDFAnnotation.TYPE_FREE_TEXT -> SelInfo(index, bounds, EditMode.BOX, shapes = shapes)
+            else -> SelInfo(index, bounds, if (isMarkup(a.type)) EditMode.NONE else EditMode.MOVE, shapes = shapes)
+        }
+    }
+
+    /**
+     * Anotação sob o ponto [p], tocando o traço de verdade (com folga [slop]).
+     * Formas e textos ganham das marcações de texto; entre iguais, a de cima (mais nova).
+     */
+    suspend fun hitTest(i: Int, p: PtF, slop: Float): SelInfo? = onDoc {
+        val list: Array<PDFAnnotation> = page(i).annotations ?: return@onDoc null
+        var best = -1
+        var bestMarkup = true
+        for (idx in list.indices) {
+            val a = list[idx]
+            val t = a.type
+            if (t !in SELECTABLE) continue
+            // O número em si fica dentro do círculo: quem conta é o círculo.
+            if (t == PDFAnnotation.TYPE_FREE_TEXT && groupOf(a) != null) continue
+            if (!AnnotHit.hits(safeShape(a), p, slop)) continue
+            val markup = isMarkup(t)
+            if (best < 0 || (bestMarkup && !markup) || (bestMarkup == markup)) {
+                best = idx
+                bestMarkup = markup
+            }
+        }
+        if (best < 0) null else selInfo(list, best)
+    }
+
+    /** Situação atual da anotação [index] (depois de mover, por exemplo). */
+    suspend fun selectionInfo(i: Int, index: Int): SelInfo? = onDoc {
+        val list: Array<PDFAnnotation> = page(i).annotations ?: return@onDoc null
+        if (index !in list.indices) null else selInfo(list, index)
+    }
+
+    /** Aplica [f] a todos os pontos da anotação (e do grupo dela) e refaz a aparência. */
+    private fun transform(i: Int, index: Int, name: String, f: (PtF) -> PtF) {
+        operation(name) {
+            val p = page(i)
+            val list: Array<PDFAnnotation> = p.annotations ?: return@operation
+            if (index !in list.indices) return@operation
+            for (a in groupMembers(list, index)) transformOne(a, f)
+            p.update()
+        }
+    }
+
+    private fun transformOne(a: PDFAnnotation, f: (PtF) -> PtF) {
+        fun pt(q: PtF) = f(q).let { Point(it.x, it.y) }
+        // A fonte em negrito/itálico some quando a aparência é refeita: guarda e reaplica.
+        val font = if (a.type == PDFAnnotation.TYPE_FREE_TEXT) runCatching {
+            a.getObject().get("AP").get("N").get("Resources").get("Font").get("Helv").get("BaseFont").asName()
+        }.getOrNull() else null
+        when (a.type) {
+            PDFAnnotation.TYPE_INK -> a.setInkList(a.inkList.orEmpty().map { s -> pts(s).map { pt(it) }.toTypedArray() }.toTypedArray())
+            PDFAnnotation.TYPE_LINE -> {
+                val l = pts(a.line)
+                if (l.size >= 2) a.setLine(pt(l[0]), pt(l[1]))
+            }
+            PDFAnnotation.TYPE_POLYGON -> {
+                val e = arrowEnds(a)
+                if (e != null) {
+                    val na = f(PtF(e[0], e[1]))
+                    val nb = f(PtF(e[2], e[3]))
+                    rebuildArrow(a, na, nb, e[4], e[5])
+                } else {
+                    a.setVertices(pts(a.vertices).map { pt(it) }.toTypedArray())
+                }
+            }
+            PDFAnnotation.TYPE_POLY_LINE -> a.setVertices(pts(a.vertices).map { pt(it) }.toTypedArray())
+            else -> if (isMarkup(a.type)) {
+                a.setQuadPoints(a.quadPoints.orEmpty().map { q ->
+                    val ul = f(PtF(q.ul_x, q.ul_y)); val ur = f(PtF(q.ur_x, q.ur_y))
+                    val ll = f(PtF(q.ll_x, q.ll_y)); val lr = f(PtF(q.lr_x, q.lr_y))
+                    Quad(ul.x, ul.y, ur.x, ur.y, ll.x, ll.y, lr.x, lr.y)
+                }.toTypedArray())
+            } else {
+                val r = a.rect
+                val p0 = f(PtF(r.x0, r.y0))
+                val p1 = f(PtF(r.x1, r.y1))
+                a.setRect(Rect(min(p0.x, p1.x), min(p0.y, p1.y), max(p0.x, p1.x), max(p0.y, p1.y)))
+            }
+        }
+        a.update()
+        if (font != null && font != "Helvetica") runCatching { restyleFont(a, font) }
+    }
+
+    private fun rebuildArrow(a: PDFAnnotation, na: PtF, nb: PtF, w: Float, code: Float) {
+        val style = if (code >= 0.5f) ArrowStyle.POINTY else ArrowStyle.FAT
+        val outline = if (style == ArrowStyle.FAT) fatArrow(na, nb, w) else pointyArrow(na, nb, w)
+        a.setVertices(outline.map { Point(it.x, it.y) }.toTypedArray())
+        putArrowEnds(a, na, nb, w, style)
+    }
+
+    /** Arrasta a anotação (e o grupo dela) por [dx], [dy] pontos. */
+    suspend fun moveAnnotation(i: Int, index: Int, dx: Float, dy: Float) = onDoc {
+        transform(i, index, "Mover") { PtF(it.x + dx, it.y + dy) }
+    }
+
+    /** Redimensiona: tudo que estava no retângulo [from] passa a ocupar [to]. */
+    suspend fun resizeAnnotation(i: Int, index: Int, from: RectF, to: RectF) = onDoc {
+        transform(i, index, "Redimensionar", AnnotHit.mapper(from, to))
+    }
+
+    /** Novas pontas de uma linha/seta reta. */
+    suspend fun setLineEnds(i: Int, index: Int, a: PtF, b: PtF) = onDoc {
+        operation("Mover a ponta") {
+            val p = page(i)
+            val list: Array<PDFAnnotation> = p.annotations ?: return@operation
+            if (index !in list.indices) return@operation
+            val an = list[index]
+            when (an.type) {
+                PDFAnnotation.TYPE_LINE -> an.setLine(Point(a.x, a.y), Point(b.x, b.y))
+                PDFAnnotation.TYPE_POLYGON -> {
+                    val e = arrowEnds(an) ?: return@operation
+                    rebuildArrow(an, a, b, e[4], e[5])
+                }
+                else -> return@operation
+            }
+            an.update()
+            p.update()
+        }
+    }
+
+    /**
+     * Imagens para mostrar enquanto a anotação [index] (e o grupo dela) é arrastada:
+     * ela sozinha num fundo transparente e o mesmo pedaço da página sem ela,
+     * para cobrir o lugar antigo. Em pontos da página, com [pxPerPoint] pixels por ponto.
+     */
+    suspend fun renderSelection(i: Int, index: Int, pxPerPoint: Float): SelImages? = onDoc {
+        val p = page(i)
+        val list: Array<PDFAnnotation> = p.annotations ?: return@onDoc null
+        if (index !in list.indices) return@onDoc null
+        val g = groupOf(list[index])
+        val mine = list.indices.filter { it == index || (g != null && groupOf(list[it]) == g) }.toSet()
+        val u = mine.map { boundsOf(list[it]) }.reduce { x, y -> AnnotHit.union(x, y) }
+        val r = RectF(u.x0 - 1f, u.y0 - 1f, u.x1 + 1f, u.y1 + 1f)
+        val bw = max(1f, r.x1 - r.x0)
+        val bh = max(1f, r.y1 - r.y0)
+        // Limite de tamanho: é só uma prévia (e a memória é curta em aparelhos simples).
+        val s = min(pxPerPoint, 1280f / max(bw, bh))
+        val w = max(1, (bw * s).roundToInt())
+        val h = max(1, (bh * s).roundToInt())
+        val ctm = Matrix(s, 0f, 0f, s, -r.x0 * s, -r.y0 * s)
+
+        fun draw(bmp: Bitmap, body: (AndroidDrawDevice) -> Unit) {
+            // clear = false: mantém o fundo que já está no bitmap (transparente ou branco).
+            val dev = AndroidDrawDevice(bmp, 0, 0, 0, 0, w, h, false)
+            try {
+                body(dev)
+                dev.close()
+            } finally {
+                dev.destroy()
+            }
+        }
+
+        val ghost = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        ghost.eraseColor(Color.TRANSPARENT)
+        draw(ghost) { dev -> mine.forEach { list[it].run(dev, ctm, null as Cookie?) } }
+
+        val patch = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        patch.eraseColor(Color.WHITE)
+        draw(patch) { dev ->
+            p.runPageContents(dev, ctm, null as Cookie?)
+            list.indices.forEach { k -> if (k !in mine) list[k].run(dev, ctm, null as Cookie?) }
+            p.runPageWidgets(dev, ctm, null as Cookie?)
+        }
+        SelImages(ghost, patch, r)
     }
 
     /** Seta curva: segue o caminho desenhado (PolyLine) com a ponta cheia no fim. */

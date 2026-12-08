@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -39,17 +40,24 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.johankrs.pdfg.pdf.AnnotHit
+import com.johankrs.pdfg.pdf.EditMode
 import com.johankrs.pdfg.pdf.MarkupKind
 import com.johankrs.pdfg.pdf.PageGeom
 import com.johankrs.pdfg.pdf.PtF
 import com.johankrs.pdfg.pdf.QuadF
+import com.johankrs.pdfg.pdf.RectF
 import com.johankrs.pdfg.pdf.ShapeKind
 import com.johankrs.pdfg.ui.Pd
 import com.johankrs.pdfg.ui.PdButton
 import com.johankrs.pdfg.ui.PdButtonStyle
 import com.johankrs.pdfg.ui.toColor
+import kotlinx.coroutines.delay
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -85,12 +93,105 @@ fun PageView(
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragEnd by remember { mutableStateOf<Offset?>(null) }
 
+    // Item selecionado: imagens para a prévia do arraste e o arraste em andamento.
+    val selHere = vm.selection?.takeIf { it.page == index }
+    var images by remember(index) { mutableStateOf<DragImages?>(null) }
+    var selDrag by remember(index) { mutableStateOf<SelDrag?>(null) }
+    LaunchedEffect(selHere, version, renderWidth) {
+        if (selHere == null || selHere.mode == EditMode.NONE) { images = null; return@LaunchedEffect }
+        val im = vm.selectionImages(selHere, renderWidth / geom.w)
+        images = im?.let { DragImages(selHere, it.ghost.asImageBitmap(), it.patch.asImageBitmap(), it.rect) }
+    }
+    // Soltou: a prévia some quando a página nova chega (ou depois de um tempo, se algo falhar).
+    LaunchedEffect(bmp) { if (selDrag?.released == true) selDrag = null }
+    val released = selDrag?.released == true
+    LaunchedEffect(released) {
+        if (released) { delay(4000); selDrag = null }
+    }
+    LaunchedEffect(vm.tool) { if (vm.tool != Tool.SELECT) selDrag = null }
+
     val haptic = LocalHapticFeedback.current
     val tool = vm.tool
     val gesture = when (tool) {
         null -> Modifier
+        // Selecionar: toque no traço do item. Com ele selecionado, arrastar o item move;
+        // as bolinhas mudam o tamanho (cantos) ou as pontas (linhas e setas retas).
         Tool.SELECT -> Modifier.pointerInput(tool, scale, geom) {
-            detectTapGestures { o -> vm.selectAt(index, toPage(o), slop = 10f / scale) }
+            fun slopFor(type: PointerType) =
+                (if (type == PointerType.Stylus) STYLUS_SLOP_DP else FINGER_SLOP_DP).dp.toPx() / scale
+
+            fun grabAt(sel: Selection, o: Offset): Grab? {
+                if (sel.mode == EditMode.NONE) return null
+                val pad = SEL_PAD_DP.dp.toPx()
+                val touch = HANDLE_TOUCH_DP.dp.toPx()
+                val hs = handlePoints(sel.mode, sel.bounds, sel.ends, pad, ::toScreen)
+                val k = hs.indices.minByOrNull { hypot(hs[it].x - o.x, hs[it].y - o.y) }
+                if (k != null && hypot(hs[k].x - o.x, hs[k].y - o.y) <= touch) {
+                    return if (sel.mode == EditMode.ENDS) Grab.End(k) else Grab.Corner(k)
+                }
+                // O próprio item (o traço, com folga de dedo), não o retângulo em volta.
+                if (AnnotHit.grabs(sel.shapes, toPage(o), GRAB_SLOP_DP.dp.toPx() / scale)) return Grab.Move
+                // Itens pequenos: qualquer ponto perto deles serve.
+                val tl = toScreen(sel.bounds.x0, sel.bounds.y0)
+                val br = toScreen(sel.bounds.x1, sel.bounds.y1)
+                val small = SMALL_ITEM_DP.dp.toPx()
+                val m = pad + 8.dp.toPx()
+                if (br.x - tl.x < small && br.y - tl.y < small &&
+                    o.x in (tl.x - m)..(br.x + m) && o.y in (tl.y - m)..(br.y + m)
+                ) return Grab.Move
+                return null
+            }
+
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                val start = down.position
+                val sel = vm.selection?.takeIf { it.page == index && selDrag?.released != true }
+                val grab = sel?.let { grabAt(it, start) }
+                if (sel == null || grab == null) {
+                    // Toque fora: seleciona outro item (ou nenhum). Arrastar rola a página.
+                    val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                    if (hypot(up.position.x - start.x, up.position.y - start.y) < viewConfiguration.touchSlop) {
+                        up.consume()
+                        vm.selectAt(index, toPage(start), slopFor(down.type))
+                    }
+                    return@awaitEachGesture
+                }
+                down.consume()
+                var drag = SelDrag(sel, grab, 0f, 0f, img = images?.takeIf { it.sel == sel })
+                var moved = false
+                var finished = false
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    if (ev.changes.count { it.pressed } > 1) break // dois dedos: zoom/rolagem
+                    val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!c.pressed) { finished = true; break }
+                    c.consume()
+                    val p = c.position
+                    if (!moved && hypot(p.x - start.x, p.y - start.y) > viewConfiguration.touchSlop / 2) {
+                        moved = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    if (moved) {
+                        if (drag.img == null) drag = drag.copy(img = images?.takeIf { it.sel == sel })
+                        drag = drag.copy(dx = (p.x - start.x) / scale, dy = (p.y - start.y) / scale)
+                        selDrag = drag
+                    }
+                }
+                if (finished && moved) {
+                    // Fica a prévia no lugar novo até a página ser redesenhada.
+                    selDrag = drag.copy(released = true)
+                    when (grab) {
+                        Grab.Move -> vm.moveSelection(drag.dx, drag.dy)
+                        is Grab.Corner -> vm.resizeSelection(previewRect(drag))
+                        is Grab.End -> previewEnds(drag).let { (a, b) -> vm.setSelectionEnds(a, b) }
+                    }
+                } else {
+                    selDrag = null
+                    // Toque sem arrastar em cima do item: escolhe de novo (pode ser outro por baixo).
+                    // Na bolinha, um toque não faz nada.
+                    if (finished && grab == Grab.Move) vm.selectAt(index, toPage(start), slopFor(down.type))
+                }
+            }
         }
         Tool.TEXT -> Modifier.pointerInput(tool, scale, geom) {
             detectTapGestures { o -> onTextRequest(index, toPage(o)) }
@@ -200,6 +301,7 @@ fun PageView(
 
         val color = vm.currentColor().toColor()
         val selColor = Pd.c.primary
+        val handleFill = Pd.c.surface
         val stroke = vm.strokeWidth * scale
         Canvas(Modifier.fillMaxSize()) {
             // Resultados da busca
@@ -265,23 +367,38 @@ fun PageView(
                     else -> {}
                 }
             }
-            // Seleção
-            vm.selection?.takeIf { it.page == index }?.let { sel ->
-                val tl = toScreen(sel.bounds.x0, sel.bounds.y0)
-                val br = toScreen(sel.bounds.x1, sel.bounds.y1)
-                val pad = 6.dp.toPx()
-                drawRect(
-                    selColor, topLeft = Offset(tl.x - pad, tl.y - pad),
-                    size = Size(br.x - tl.x + 2 * pad, br.y - tl.y + 2 * pad),
-                    style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))),
-                )
+            // Seleção (e o arraste do item selecionado)
+            val pad = SEL_PAD_DP.dp.toPx()
+            val d = selDrag
+            if (d != null && d.sel.page == index) {
+                val pr = previewRect(d)
+                d.img?.let { img ->
+                    // Cobre o lugar antigo com a página sem o item…
+                    drawImageIn(img.patch, toScreen(img.rect.x0, img.rect.y0), toScreen(img.rect.x1, img.rect.y1))
+                    // …e mostra o item no lugar novo (as pontas de setas viram uma linha guia).
+                    if (d.grab !is Grab.End) {
+                        val map = AnnotHit.mapper(d.sel.bounds, pr)
+                        val a = map(PtF(img.rect.x0, img.rect.y0))
+                        val b = map(PtF(img.rect.x1, img.rect.y1))
+                        drawImageIn(img.ghost, toScreen(a.x, a.y), toScreen(b.x, b.y), alpha = 0.9f)
+                    }
+                }
+                if (d.grab is Grab.End || (d.img == null && d.sel.mode == EditMode.ENDS)) {
+                    val (a, b) = previewEnds(d)
+                    drawLine(selColor, toScreen(a.x, a.y), toScreen(b.x, b.y), 3.dp.toPx(), cap = StrokeCap.Round)
+                }
+                drawSelection(d.sel.mode, pr, if (d.sel.mode == EditMode.ENDS) previewEnds(d) else null, pad, selColor, handleFill, ::toScreen)
+            } else if (selHere != null) {
+                drawSelection(selHere.mode, selHere.bounds, selHere.ends, pad, selColor, handleFill, ::toScreen)
             }
         }
 
-        vm.selection?.takeIf { it.page == index }?.let { sel ->
+        selHere?.takeIf { selDrag == null }?.let { sel ->
             val tl = toScreen(sel.bounds.x0, sel.bounds.y0)
             val br = toScreen(sel.bounds.x1, sel.bounds.y1)
-            val btnY = (if (tl.y > 56 * density.density) tl.y - 52 * density.density else br.y + 8 * density.density)
+            val pad = SEL_PAD_DP * density.density
+            val top = tl.y - pad
+            val btnY = if (top > 64 * density.density) top - 54 * density.density else br.y + pad + 14 * density.density
             PdButton(
                 "Apagar",
                 onClick = { vm.deleteSelection() },
@@ -307,3 +424,122 @@ private fun DrawScope.drawQuad(q: QuadF, toScreen: (Float, Float) -> Offset, col
 
 /** Tempo parado no fim do traço para ele virar uma linha reta. */
 private const val HOLD_TO_STRAIGHTEN_MS = 550L
+
+/** Folga para selecionar tocando o traço: caneta é precisa, dedo nem tanto. */
+private const val STYLUS_SLOP_DP = 6f
+private const val FINGER_SLOP_DP = 12f
+/** Folga para pegar (arrastar) o item já selecionado. */
+private const val GRAB_SLOP_DP = 16f
+/** Itens menores que isso (na tela) podem ser pegos em qualquer ponto perto deles. */
+private const val SMALL_ITEM_DP = 48f
+/** Espaço entre o item e o contorno tracejado da seleção. */
+private const val SEL_PAD_DP = 6f
+/** Raio de toque das bolinhas (cantos e pontas). */
+private const val HANDLE_TOUCH_DP = 24f
+private const val HANDLE_RADIUS_DP = 7f
+/** Tamanho mínimo ao redimensionar (pontos da página). */
+private const val MIN_SIZE = 6f
+
+/** O que o dedo pegou no item selecionado. */
+private sealed interface Grab {
+    data object Move : Grab
+    /** Canto: 0 sup. esq., 1 sup. dir., 2 inf. dir., 3 inf. esq. */
+    data class Corner(val k: Int) : Grab
+    /** Ponta da linha/seta: 0 começo, 1 fim. */
+    data class End(val k: Int) : Grab
+}
+
+/** Imagens da prévia: o item sozinho e o pedaço da página sem ele, cobrindo [rect]. */
+private class DragImages(val sel: Selection, val ghost: ImageBitmap, val patch: ImageBitmap, val rect: RectF)
+
+/** Arraste do item selecionado: deslocamento em pontos da página; [released] = soltou, esperando a página nova. */
+private data class SelDrag(
+    val sel: Selection,
+    val grab: Grab,
+    val dx: Float,
+    val dy: Float,
+    val released: Boolean = false,
+    val img: DragImages? = null,
+)
+
+/** Retângulo do item durante o arraste (pontos da página). */
+private fun previewRect(d: SelDrag): RectF {
+    val b = d.sel.bounds
+    return when (val g = d.grab) {
+        Grab.Move -> RectF(b.x0 + d.dx, b.y0 + d.dy, b.x1 + d.dx, b.y1 + d.dy)
+        is Grab.Corner -> when (g.k) {
+            0 -> RectF(min(b.x0 + d.dx, b.x1 - MIN_SIZE), min(b.y0 + d.dy, b.y1 - MIN_SIZE), b.x1, b.y1)
+            1 -> RectF(b.x0, min(b.y0 + d.dy, b.y1 - MIN_SIZE), max(b.x1 + d.dx, b.x0 + MIN_SIZE), b.y1)
+            2 -> RectF(b.x0, b.y0, max(b.x1 + d.dx, b.x0 + MIN_SIZE), max(b.y1 + d.dy, b.y0 + MIN_SIZE))
+            else -> RectF(min(b.x0 + d.dx, b.x1 - MIN_SIZE), b.y0, b.x1, max(b.y1 + d.dy, b.y0 + MIN_SIZE))
+        }
+        is Grab.End -> {
+            val (a, c) = previewEnds(d)
+            // A ponta grossa da seta fica fora da linha: mantém a folga que havia em volta.
+            val e = d.sel.ends
+            val padX = if (e != null) max(0f, min(e.first.x, e.second.x) - b.x0) else 0f
+            val padY = if (e != null) max(0f, min(e.first.y, e.second.y) - b.y0) else 0f
+            RectF(min(a.x, c.x) - padX, min(a.y, c.y) - padY, max(a.x, c.x) + padX, max(a.y, c.y) + padY)
+        }
+    }
+}
+
+/** Pontas da linha/seta durante o arraste (pontos da página). */
+private fun previewEnds(d: SelDrag): Pair<PtF, PtF> {
+    val e = d.sel.ends ?: return PtF(d.sel.bounds.x0, d.sel.bounds.y0) to PtF(d.sel.bounds.x1, d.sel.bounds.y1)
+    val (a, b) = e
+    return when (val g = d.grab) {
+        is Grab.End -> if (g.k == 0) PtF(a.x + d.dx, a.y + d.dy) to b else a to PtF(b.x + d.dx, b.y + d.dy)
+        Grab.Move -> PtF(a.x + d.dx, a.y + d.dy) to PtF(b.x + d.dx, b.y + d.dy)
+        is Grab.Corner -> e
+    }
+}
+
+/** Onde ficam as bolinhas (tela): cantos do contorno, ou as pontas da linha/seta. */
+private fun handlePoints(
+    mode: EditMode, b: RectF, ends: Pair<PtF, PtF>?, pad: Float, toScreen: (Float, Float) -> Offset,
+): List<Offset> = when (mode) {
+    EditMode.BOX -> {
+        val tl = toScreen(b.x0, b.y0)
+        val br = toScreen(b.x1, b.y1)
+        listOf(
+            Offset(tl.x - pad, tl.y - pad), Offset(br.x + pad, tl.y - pad),
+            Offset(br.x + pad, br.y + pad), Offset(tl.x - pad, br.y + pad),
+        )
+    }
+    EditMode.ENDS -> ends?.let { (a, c) -> listOf(toScreen(a.x, a.y), toScreen(c.x, c.y)) }.orEmpty()
+    else -> emptyList()
+}
+
+/** Contorno tracejado (menos em linhas/setas, que mostram só as pontas) e as bolinhas. */
+private fun DrawScope.drawSelection(
+    mode: EditMode, b: RectF, ends: Pair<PtF, PtF>?, pad: Float, color: Color, fill: Color,
+    toScreen: (Float, Float) -> Offset,
+) {
+    if (mode != EditMode.ENDS || ends == null) {
+        val tl = toScreen(b.x0, b.y0)
+        val br = toScreen(b.x1, b.y1)
+        drawRect(
+            color, topLeft = Offset(tl.x - pad, tl.y - pad),
+            size = Size(br.x - tl.x + 2 * pad, br.y - tl.y + 2 * pad),
+            style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))),
+        )
+    }
+    val r = HANDLE_RADIUS_DP.dp.toPx()
+    handlePoints(mode, b, ends, pad, toScreen).forEach { h ->
+        drawCircle(fill, r, h)
+        drawCircle(color, r, h, style = Stroke(2.5.dp.toPx()))
+    }
+}
+
+/** Desenha [img] esticada entre [tl] e [br] (tela). */
+private fun DrawScope.drawImageIn(img: ImageBitmap, tl: Offset, br: Offset, alpha: Float = 1f) {
+    val w = (br.x - tl.x).roundToInt()
+    val h = (br.y - tl.y).roundToInt()
+    if (w < 1 || h < 1) return
+    drawImage(
+        img, srcOffset = IntOffset.Zero, srcSize = IntSize(img.width, img.height),
+        dstOffset = IntOffset(tl.x.roundToInt(), tl.y.roundToInt()), dstSize = IntSize(w, h),
+        alpha = alpha, filterQuality = FilterQuality.Low,
+    )
+}

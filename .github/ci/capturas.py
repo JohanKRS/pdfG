@@ -388,6 +388,42 @@ def annotate_page(out_dir, tag, k):
     time.sleep(1.5)
     shot(out_dir, f"{tag}-1d-anotacoes")
 
+    # Selecionar tocando o traço, arrastar e mover a ponta da seta (0.7.0).
+    if tap_if(desc("Selecionar"), "a ferramenta de seleção"):
+        time.sleep(0.8)
+        mx, my = at(0.27, 0.26 + 0.12 * k)
+        sh(f"input tap {mx} {my}")
+        time.sleep(1.5)
+        if wait_for(text("Apagar"), 4) is None:
+            warn(f"{tag}: tocar na seta não a selecionou")
+        else:
+            shot(out_dir, f"{tag}-1g-seta-selecionada")
+            tx, ty = at(0.27, 0.36 + 0.12 * k)
+            sh(f"input swipe {mx} {my} {tx} {ty} 900")
+            time.sleep(2)
+            check_alive(f"{tag}: arrastar a seta")
+            shot(out_dir, f"{tag}-1h-seta-arrastada")
+            ex, ey = at(0.42, 0.32 + 0.12 * k)
+            fx, fy = at(0.50, 0.46 + 0.12 * k)
+            sh(f"input swipe {ex} {ey} {fx} {fy} 900")
+            time.sleep(2)
+            check_alive(f"{tag}: mover a ponta da seta")
+            shot(out_dir, f"{tag}-1i-ponta-movida")
+        # Número: o círculo e o número andam juntos.
+        nx, ny = at(0.55, 0.26 + 0.12 * k)
+        sh(f"input tap {nx} {ny}")
+        time.sleep(1.2)
+        if wait_for(text("Apagar"), 4) is None:
+            warn(f"{tag}: tocar no número não o selecionou")
+        else:
+            qx, qy = at(0.62, 0.40 + 0.12 * k)
+            sh(f"input swipe {nx} {ny} {qx} {qy} 900")
+            time.sleep(2)
+            check_alive(f"{tag}: arrastar o número")
+            shot(out_dir, f"{tag}-1j-numero-arrastado")
+        tap_if(desc("Selecionar"), "desligar a seleção")
+        time.sleep(0.8)
+
     # Caixa de texto: o botão Inserir precisa acender ao digitar.
     if tap_if(desc("Texto"), "o botão de texto"):
         time.sleep(0.8)
@@ -396,12 +432,12 @@ def annotate_page(out_dir, tag, k):
         if wait_for(text("Inserir texto"), 5) is None:
             warn(f"{tag}: a caixa de texto não abriu")
         else:
-            shot(out_dir, f"{tag}-1e-texto-vazio")
+            shot(out_dir, f"{tag}-1k-texto-vazio")
             sh("input text Placa%sABC1D23")
             time.sleep(1)
             if keyboard_shown():
                 back()
-            shot(out_dir, f"{tag}-1f-texto-digitado")
+            shot(out_dir, f"{tag}-1l-texto-digitado")
             tap_if(text("Inserir"), "o botão Inserir")
             time.sleep(1.2)
             check_alive(f"{tag}: inserir texto")
