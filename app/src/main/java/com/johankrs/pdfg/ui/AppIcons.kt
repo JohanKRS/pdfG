@@ -51,7 +51,7 @@ enum class AppIcon(val alias: String, val label: String, @DrawableRes val bg: In
     AMARELO("IconAmarelo", "Amarelo", R.drawable.ic_launcher_bg_amarelo, R.drawable.ic_launcher_fg_amarelo),
     BRANCO("IconBranco", "Branco", R.drawable.ic_launcher_bg_branco, R.drawable.ic_launcher_fg_branco),
     SELVA("IconSelva", "Selva", R.drawable.ic_launcher_bg_selva, R.drawable.ic_launcher_fg_selva),
-    SELVA_NOITE("IconSelvaNoite", "Selva noite", R.drawable.ic_launcher_bg_selva_noite, R.drawable.ic_launcher_fg_selva_noite),
+    FOLHA("IconFolha", "Folha", R.drawable.ic_launcher_bg_folha, R.drawable.ic_launcher_fg_folha),
     AZUL("IconAzul", "Azul", R.drawable.ic_launcher_bg_azul, R.drawable.ic_launcher_fg_azul);
 
     companion object { val DEFAULT = entries.first() }

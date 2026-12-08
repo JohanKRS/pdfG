@@ -93,12 +93,12 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".IconSelvaNoite"
+            android:name=".IconFolha"
             android:targetActivity=".MainActivity"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_selva_noite"
-            android:roundIcon="@mipmap/ic_launcher_selva_noite">
+            android:icon="@mipmap/ic_launcher_folha"
+            android:roundIcon="@mipmap/ic_launcher_folha">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
