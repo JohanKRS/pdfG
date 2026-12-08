@@ -1,7 +1,5 @@
 # pedefe
 
-(repositório pdfG)
-
 Leitor e editor de PDF para Android (feito para tablet), simples, moderno e estável.
 
 - Kotlin + Jetpack Compose (Material 3)
@@ -11,10 +9,15 @@ Leitor e editor de PDF para Android (feito para tablet), simples, moderno e est�
 
 ## Instalar no tablet
 
-1. No tablet, abra <https://github.com/JohanKRS/pdfG/releases> e baixe o `pedefe-x.y.z.apk` mais recente.
+1. No tablet, abra <https://github.com/JohanKRS/pedefe/releases> e baixe o `pedefe-x.y.z.apk` mais recente.
 2. Toque no arquivo baixado. Na primeira vez o Android pede para permitir
    "instalar apps desconhecidos" para o navegador/gerenciador de arquivos: permita.
 3. Versões novas instalam por cima da anterior (mesma assinatura), sem perder dados.
+
+## Backup no Google Drive
+
+Precisa de uma configuração única no Google Cloud: veja
+[docs/backup-google-drive.md](docs/backup-google-drive.md).
 
 ## Compilar
 

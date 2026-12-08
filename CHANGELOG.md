@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0] - 2026-12-08
+
+### Novo: backup no Google Drive
+- Backup automático a cada 1, 3, 6, 12 ou 24 horas na pasta "pedefe Backups" do seu Drive.
+- Envia só os PDFs que mudaram desde o último backup; o Drive guarda as versões anteriores de cada arquivo.
+- Também guarda bookmarks, recentes, cores e atalhos.
+- Restaurar: escolha os PDFs e a pasta do tablet; os bookmarks voltam junto.
+- Botão "Fazer backup agora" e status do último backup nas configurações.
+- Precisa de uma configuração única no Google Cloud (passo a passo em docs/backup-google-drive.md).
+
+### Testes
+- Novo teste automático do fluxo completo de salvamento (abrir, anotar, salvar no arquivo original, reabrir).
+
 ## [0.1.1] - 2026-12-08
 
 ### Mudanças
