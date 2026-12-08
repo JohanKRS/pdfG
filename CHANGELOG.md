@@ -10,6 +10,10 @@
 - Botão "Fazer backup agora" e status do último backup nas configurações.
 - Restaurar: escolha o arquivo de backup, marque os PDFs e a pasta do tablet; os bookmarks voltam junto.
 
+### Novo: ícone "Pilha"
+- Ícone novo do app (pe/de/fe empilhado).
+- Dá para escolher a cor do ícone em Configurações → Ícone do app.
+
 ### Testes
 - Novos testes automáticos: salvar no arquivo original e reabrir, e gerar o backup e ler o PDF de dentro dele.
 
