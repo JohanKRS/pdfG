@@ -32,10 +32,12 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.johankrs.pdfg.pdf.MarkupKind
@@ -83,6 +85,7 @@ fun PageView(
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragEnd by remember { mutableStateOf<Offset?>(null) }
 
+    val haptic = LocalHapticFeedback.current
     val tool = vm.tool
     val gesture = when (tool) {
         null -> Modifier
@@ -118,16 +121,47 @@ fun PageView(
                 val freehand = tool == Tool.PEN ||
                     (tool == Tool.ARROW && vm.arrowStyle.followsPath) ||
                     (tool == Tool.HIGHLIGHT && vm.highlightFree)
+                // Segurar parado no fim do traço (caneta e marca-texto livre) deixa a linha
+                // reta do começo até o dedo; dá para ajustar a ponta antes de soltar.
+                val canStraighten = tool == Tool.PEN || (tool == Tool.HIGHLIGHT && freehand)
+                val stillRadius = 6.dp.toPx()
+                var straight = false
+                var anchor = start
+                var stillSince = System.currentTimeMillis()
                 var finished = false
                 while (true) {
-                    val ev = awaitPointerEvent()
+                    val ev = if (canStraighten && !straight) {
+                        val wait = (HOLD_TO_STRAIGHTEN_MS - (System.currentTimeMillis() - stillSince)).coerceAtLeast(10L)
+                        withTimeoutOrNull(wait) { awaitPointerEvent() }
+                    } else {
+                        awaitPointerEvent()
+                    }
+                    if (ev == null) {
+                        // Dedo parado: vira reta se já desenhou um trecho de verdade.
+                        if (System.currentTimeMillis() - stillSince >= HOLD_TO_STRAIGHTEN_MS &&
+                            hypot(anchor.x - start.x, anchor.y - start.y) > stillRadius * 3
+                        ) {
+                            straight = true
+                            livePoints.clear(); livePoints.add(start); livePoints.add(anchor)
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        } else {
+                            stillSince = System.currentTimeMillis()
+                        }
+                        continue
+                    }
                     if (ev.changes.count { it.pressed } > 1) break // dois dedos: cancela (zoom/rolagem)
                     val c = ev.changes.firstOrNull { it.id == down.id } ?: break
                     if (!c.pressed) { finished = true; break }
                     c.consume()
                     val p = c.position
                     dragEnd = p
-                    if (freehand) {
+                    if (hypot(p.x - anchor.x, p.y - anchor.y) > stillRadius) {
+                        anchor = p
+                        stillSince = System.currentTimeMillis()
+                    }
+                    if (straight) {
+                        if (livePoints.size == 2) livePoints[1] = p else { livePoints.clear(); livePoints.add(start); livePoints.add(p) }
+                    } else if (freehand) {
                         val last = livePoints.last()
                         if (hypot(p.x - last.x, p.y - last.y) > 1.5f) livePoints.add(p)
                     } else if (tool == Tool.HIGHLIGHT || tool == Tool.UNDERLINE || tool == Tool.STRIKE) {
@@ -270,3 +304,6 @@ private fun DrawScope.drawQuad(q: QuadF, toScreen: (Float, Float) -> Offset, col
     }
     drawPath(p, color)
 }
+
+/** Tempo parado no fim do traço para ele virar uma linha reta. */
+private const val HOLD_TO_STRAIGHTEN_MS = 550L

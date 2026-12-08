@@ -322,6 +322,10 @@ def check_alive(step):
     if PKG in crash:
         log("=== O APP FECHOU COM ERRO ===")
         log(crash[-6000:])
+        # O que o app e o sistema estavam fazendo logo antes (ajuda nos travamentos nativos).
+        main = adb("logcat", "-d", "-b", "main,system", "-t", "250")
+        log("=== logcat (últimas linhas) ===")
+        log(main[-20000:])
         with open("crash.txt", "w") as f:
             f.write(crash[-6000:])
         raise SystemExit(f"O app fechou com erro durante: {step}")
@@ -383,6 +387,24 @@ def annotate_page(out_dir, tag, k):
             check_alive(f"{tag}: colocar números")
     time.sleep(1.5)
     shot(out_dir, f"{tag}-1d-anotacoes")
+
+    # Caixa de texto: o botão Inserir precisa acender ao digitar.
+    if tap_if(desc("Texto"), "o botão de texto"):
+        time.sleep(0.8)
+        x, y = at(0.15, 0.62 + 0.08 * k)
+        sh(f"input tap {x} {y}")
+        if wait_for(text("Inserir texto"), 5) is None:
+            warn(f"{tag}: a caixa de texto não abriu")
+        else:
+            shot(out_dir, f"{tag}-1e-texto-vazio")
+            sh("input text Placa%sABC1D23")
+            time.sleep(1)
+            if keyboard_shown():
+                back()
+            shot(out_dir, f"{tag}-1f-texto-digitado")
+            tap_if(text("Inserir"), "o botão Inserir")
+            time.sleep(1.2)
+            check_alive(f"{tag}: inserir texto")
 
 
 # ---------------------------------------------------------------- Roteiro
@@ -468,6 +490,17 @@ def main():
                 time.sleep(3)
                 check_alive(f"{tag}: voltar para a biblioteca")
                 shot(out_dir, f"{tag}-3-biblioteca")
+                if theme == "yes":
+                    row = find(text("Fiscalização de cargas"))
+                    if row is not None:
+                        long_press(row)
+                        time.sleep(1)
+                        if wait_for(text("Tirar da lista"), 5) is None:
+                            warn(f"{tag}: segurar o PDF não abriu as opções")
+                        else:
+                            shot(out_dir, f"{tag}-3b-opcoes-do-pdf")
+                            back()
+                            time.sleep(0.8)
 
                 if tap_if(text("Ajustes"), "a aba Ajustes"):
                     time.sleep(2)

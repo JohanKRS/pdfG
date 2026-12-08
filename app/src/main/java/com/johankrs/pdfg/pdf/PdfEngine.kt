@@ -179,6 +179,15 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
             }
         }
 
+        /**
+         * Texto tirado do PDF para mostrar na tela: sem quebras nem caracteres de controle.
+         * Um "\r" no meio do texto derruba o app em Androids antigos (bug do Android no
+         * MeasuredParagraph, corrigido só no Android 15).
+         */
+        fun safeForUi(s: String): String =
+            s.map { ch -> if (ch < ' ' || ch == '\u2028' || ch == '\u2029' || ch == '\u0085') ' ' else ch }
+                .joinToString("").replace(Regex(" {2,}"), " ").trim()
+
         private fun rgb(argb: Long): FloatArray = floatArrayOf(
             ((argb shr 16) and 0xFF) / 255f, ((argb shr 8) and 0xFF) / 255f, (argb and 0xFF) / 255f,
         )
@@ -294,7 +303,7 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
             val bottom = qs.maxOf { it.bottom }
             val mid = (top + bottom) / 2f
             val line = runCatching { st.copy(Point(b.x0, mid), Point(b.x1, mid)) }.getOrNull().orEmpty()
-            qs to line.replace('\n', ' ').trim()
+            qs to safeForUi(line)
         }
     }
 

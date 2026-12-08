@@ -104,6 +104,8 @@ data class Settings(
     val numberLetters: Boolean = false,
     /** Espessura por ferramenta (nome da ferramenta -> pontos). */
     val toolWidths: Map<String, Float> = emptyMap(),
+    /** Tamanho da caixa de texto: 0 P, 1 M, 2 G, 3 GG (relativo à largura da página). */
+    val textSizeIndex: Int = 1,
     /** A dica "segure o botão para ver as variações" já apareceu. */
     val toolOptionsHintShown: Boolean = false,
 )

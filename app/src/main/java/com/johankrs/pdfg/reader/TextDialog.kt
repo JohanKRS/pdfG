@@ -20,7 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.johankrs.pdfg.data.AppStore
 import com.johankrs.pdfg.pdf.PageGeom
 import com.johankrs.pdfg.pdf.PtF
@@ -45,8 +46,18 @@ import com.johankrs.pdfg.ui.pdFieldColors
 
 data class TextStyleChoice(val text: String, val size: Float, val bold: Boolean, val italic: Boolean, val color: Long)
 
+/** Tamanhos do texto numa página A4 (pontos); em páginas maiores crescem junto (ver [textScaleFor]). */
+private val TEXT_SIZES = listOf("P" to 11f, "M" to 16f, "G" to 22f, "GG" to 30f)
+
+/**
+ * Fator de escala do texto pela largura da página: 12 pt numa página A4 é letra de livro,
+ * mas numa página escaneada de 2000 pt de largura (ou num slide) fica minúsculo.
+ */
+fun textScaleFor(pageWidth: Float): Float = (pageWidth / 595f).coerceIn(0.6f, 6f)
+
 @Composable
 fun TextBlockDialog(
+    pageWidth: Float,
     initialColor: Long,
     initialBold: Boolean = false,
     initialItalic: Boolean = false,
@@ -55,7 +66,8 @@ fun TextBlockDialog(
 ) {
     val c = Pd.c
     var text by remember { mutableStateOf("") }
-    var size by remember { mutableFloatStateOf(12f) }
+    val scale = textScaleFor(pageWidth)
+    var sizeIndex by remember { mutableIntStateOf(AppStore.settings.textSizeIndex.coerceIn(0, TEXT_SIZES.lastIndex)) }
     var bold by remember { mutableStateOf(initialBold) }
     var italic by remember { mutableStateOf(initialItalic) }
     var color by remember { mutableStateOf(initialColor) }
@@ -74,6 +86,7 @@ fun TextBlockDialog(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).focusRequester(focus),
                     textStyle = TextStyle(
                         color = c.text,
+                        fontSize = (15 + sizeIndex * 3).sp,
                         fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
                         fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
                     ),
@@ -85,8 +98,8 @@ fun TextBlockDialog(
                     PdCircleButton(Icons.Filled.FormatBold, "Negrito", { bold = !bold }, active = bold, size = 38.dp)
                     PdCircleButton(Icons.Filled.FormatItalic, "Itálico", { italic = !italic }, active = italic, size = 38.dp)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(9f, 12f, 16f, 20f, 28f).forEach { s ->
-                            PdChip("${s.toInt()}", selected = size == s, onClick = { size = s })
+                        TEXT_SIZES.forEachIndexed { k, (label, _) ->
+                            PdChip(label, selected = sizeIndex == k, onClick = { sizeIndex = k })
                         }
                     }
                 }
@@ -96,7 +109,11 @@ fun TextBlockDialog(
             }
         },
         confirmButton = {
-            PdButton("Inserir", enabled = text.isNotBlank(), onClick = { onConfirm(TextStyleChoice(text, size, bold, italic, color)) })
+            PdButton("Inserir", enabled = text.isNotBlank(), onClick = {
+                val k = sizeIndex
+                AppStore.updateSettings { it.copy(textSizeIndex = k) }
+                onConfirm(TextStyleChoice(text, TEXT_SIZES[k].second * scale, bold, italic, color))
+            })
         },
         dismissButton = {
             PdButton("Cancelar", style = PdButtonStyle.RAISED, onClick = onDismiss)

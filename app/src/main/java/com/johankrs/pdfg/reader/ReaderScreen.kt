@@ -405,6 +405,7 @@ fun ReaderScreen(vm: ReaderViewModel, onBack: () -> Unit, onOpenSettings: () -> 
 
     textRequest?.let { (page, pt) ->
         TextBlockDialog(
+            pageWidth = vm.pages.getOrNull(page)?.w ?: 595f,
             initialColor = vm.penColor,
             initialBold = vm.textBold,
             initialItalic = vm.textItalic,

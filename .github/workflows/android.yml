@@ -131,7 +131,7 @@ jobs:
 
       # Capturas de tela num rascunho de release (só quem tem acesso ao repositório vê).
       - name: Publicar capturas de tela
-        if: success()
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

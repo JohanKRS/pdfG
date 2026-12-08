@@ -26,6 +26,21 @@
 - O círculo usa a cor da caneta, e o número fica escuro sobre cores claras.
 - Apagar o número apaga o círculo junto. Desfazer volta a contagem.
 
+### Linha reta segurando no fim
+- Com a caneta ou o marca-texto livre, pare o dedo (ou a caneta) no fim do traço por meio
+  segundo: o traço vira uma linha reta do começo até ali, e dá para ajustar a ponta antes
+  de soltar. O aparelho vibra quando endireita.
+
+### Caixa de texto
+- Tamanhos P, M, G e GG, que acompanham o tamanho da página (antes era sempre 12 pt,
+  pequeno demais no celular e em páginas grandes ou escaneadas). O app lembra o último.
+- O botão "Inserir" fica cinza enquanto não há texto e acende ao digitar (no tema escuro
+  ele parecia escurecer justamente quando ligava).
+
+### Biblioteca
+- Para tirar um PDF da lista: segure o item ou toque no ⋮ do lado direito. O arquivo
+  continua no aparelho.
+
 ### Quadrado e círculo
 - Contorno, preenchido (translúcido, dá para ler o que fica embaixo) ou tracejado.
 
