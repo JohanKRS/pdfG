@@ -226,6 +226,16 @@ def tap_if(pred, what):
     return True
 
 
+def bounds(n):
+    return tuple(map(int, re.findall(r"-?\d+", n.get("bounds"))))
+
+
+def long_press(n, ms=900):
+    x1, y1, x2, y2 = bounds(n)
+    x, y = (x1 + x2) // 2, (y1 + y2) // 2
+    sh(f"input swipe {x} {y} {x} {y} {ms}")
+
+
 def back():
     sh("input keyevent 4")
     time.sleep(1.2)
@@ -312,9 +322,89 @@ def check_alive(step):
     if PKG in crash:
         log("=== O APP FECHOU COM ERRO ===")
         log(crash[-6000:])
+        # O que o app e o sistema estavam fazendo logo antes (ajuda nos travamentos nativos).
+        main = adb("logcat", "-d", "-b", "main,system", "-t", "250")
+        log("=== logcat (últimas linhas) ===")
+        log(main[-20000:])
         with open("crash.txt", "w") as f:
             f.write(crash[-6000:])
         raise SystemExit(f"O app fechou com erro durante: {step}")
+
+
+def annotate_page(out_dir, tag, k):
+    """Segura a seta e os números para abrir as variações, desenha uma seta grossa e põe três números."""
+    arrow = find(desc("Seta"))
+    if arrow is None:
+        log(f"{tag}: a seta não está visível nesta tela (barra rolável); pulando as anotações")
+        return
+    page = find(desc("Página 1"))
+    if page is None:
+        warn(f"{tag}: página 1 não encontrada para anotar")
+        return
+    px1, py1, px2, py2 = bounds(page)
+    root = dump()
+    sh_ = root.find("node") if root is not None else None
+    screen_h = bounds(sh_)[3] if sh_ is not None else py2
+    py2 = min(py2, int(screen_h * 0.85))
+    pw, ph = px2 - px1, py2 - py1
+
+    def at(fx, fy):
+        return px1 + int(pw * fx), py1 + int(ph * fy)
+
+    long_press(arrow)
+    time.sleep(1.2)
+    if wait_for(text("Seta grossa"), 5) is None:
+        warn(f"{tag}: o menu de variações da seta não abriu")
+        back()
+        return
+    check_alive(f"{tag}: variações da seta")
+    shot(out_dir, f"{tag}-1b-variacoes-seta")
+    tap_if(text("Seta grossa"), "a opção seta grossa")
+    time.sleep(0.8)
+    x1, y1 = at(0.12, 0.30 + 0.12 * k)
+    x2, y2 = at(0.42, 0.22 + 0.12 * k)
+    sh(f"input swipe {x1} {y1} {x2} {y2} 700")
+    time.sleep(1.2)
+    check_alive(f"{tag}: desenhar a seta")
+
+    num = find(desc("Números"))
+    if num is None:
+        warn(f"{tag}: botão de números não encontrado")
+    else:
+        long_press(num)
+        time.sleep(1.2)
+        if wait_for(text("Médio"), 5) is None:
+            warn(f"{tag}: o menu de variações dos números não abriu")
+            back()
+        else:
+            shot(out_dir, f"{tag}-1c-variacoes-numeros")
+            tap_if(text("Médio"), "o tamanho médio")
+            time.sleep(0.8)
+            for j in range(3):
+                x, y = at(0.55 + 0.1 * j, 0.26 + 0.12 * k)
+                sh(f"input tap {x} {y}")
+                time.sleep(0.9)
+            check_alive(f"{tag}: colocar números")
+    time.sleep(1.5)
+    shot(out_dir, f"{tag}-1d-anotacoes")
+
+    # Caixa de texto: o botão Inserir precisa acender ao digitar.
+    if tap_if(desc("Texto"), "o botão de texto"):
+        time.sleep(0.8)
+        x, y = at(0.15, 0.62 + 0.08 * k)
+        sh(f"input tap {x} {y}")
+        if wait_for(text("Inserir texto"), 5) is None:
+            warn(f"{tag}: a caixa de texto não abriu")
+        else:
+            shot(out_dir, f"{tag}-1e-texto-vazio")
+            sh("input text Placa%sABC1D23")
+            time.sleep(1)
+            if keyboard_shown():
+                back()
+            shot(out_dir, f"{tag}-1f-texto-digitado")
+            tap_if(text("Inserir"), "o botão Inserir")
+            time.sleep(1.2)
+            check_alive(f"{tag}: inserir texto")
 
 
 # ---------------------------------------------------------------- Roteiro
@@ -359,7 +449,7 @@ def main():
         for theme in ["yes", "no"]:
             sh(f"cmd uimode night {theme}")
             theme_name = "escuro" if theme == "yes" else "claro"
-            for screen, want, dpi in SCREENS:
+            for k, (screen, want, dpi) in enumerate(SCREENS):
                 tag = f"{screen}-{theme_name}"
                 set_screen(tag, want, dpi)
 
@@ -372,6 +462,8 @@ def main():
                     time.sleep(1)
                 check_alive(f"{tag}: abrir o PDF")
                 shot(out_dir, f"{tag}-1-leitor")
+                if theme == "yes":
+                    annotate_page(out_dir, tag, k)
 
                 if tap_if(desc("Procurar"), "o botão de busca"):
                     time.sleep(1.2)
@@ -398,6 +490,17 @@ def main():
                 time.sleep(3)
                 check_alive(f"{tag}: voltar para a biblioteca")
                 shot(out_dir, f"{tag}-3-biblioteca")
+                if theme == "yes":
+                    row = find(text("Fiscalização de cargas"))
+                    if row is not None:
+                        long_press(row)
+                        time.sleep(1)
+                        if wait_for(text("Tirar da lista"), 5) is None:
+                            warn(f"{tag}: segurar o PDF não abriu as opções")
+                        else:
+                            shot(out_dir, f"{tag}-3b-opcoes-do-pdf")
+                            back()
+                            time.sleep(0.8)
 
                 if tap_if(text("Ajustes"), "a aba Ajustes"):
                     time.sleep(2)

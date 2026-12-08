@@ -65,11 +65,14 @@ fun PdButton(
     height: Dp = 46.dp,
 ) {
     val c = Pd.c
-    val (bg, fg) = when (style) {
-        PdButtonStyle.PRIMARY -> c.primary to c.onPrimary
-        PdButtonStyle.INVERSE -> c.inverse to c.onInverse
-        PdButtonStyle.RAISED -> c.raised to c.text
-        PdButtonStyle.DANGER -> c.danger to c.onPrimary
+    // Desligado fica cinza de verdade (antes o fundo continuava laranja e só o texto
+    // apagava, então o botão parecia escurecer justamente quando ligava).
+    val (bg, fg) = when {
+        !enabled -> c.raised to c.muted
+        style == PdButtonStyle.PRIMARY -> c.primary to c.onPrimary
+        style == PdButtonStyle.INVERSE -> c.inverse to c.onInverse
+        style == PdButtonStyle.RAISED -> c.raised to c.text
+        else -> c.danger to c.onPrimary
     }
     Row(
         modifier
@@ -77,7 +80,6 @@ fun PdButton(
             .clip(CircleShape)
             .background(bg)
             .clickable(enabled = enabled, onClick = onClick)
-            .alpha(if (enabled) 1f else 0.45f)
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,

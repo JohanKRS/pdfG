@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.6.0] - 2026-12-08
+
+### Segure o botão para ver as variações
+- Marca-texto, seta, quadrado, círculo, números, caneta e sublinhar têm um triângulo no canto:
+  segure o botão para escolher a variação. Um toque simples usa a última escolhida,
+  e o ícone mostra qual é. As escolhas ficam guardadas para a próxima vez.
+- A espessura saiu do botão separado e foi para dentro dessas variações (fina, média ou
+  grossa), e cada ferramenta lembra a sua: dá para ter caneta fina e seta grossa.
+
+### Setas
+- Nove tipos, como no OmaSnap e nos editores de captura de tela: seta, seta cheia,
+  seta pontuda, seta grossa, seta dupla, seta curva, ponto e seta, linha e linha tracejada.
+- A seta curva segue o caminho do dedo ou da caneta, e a ponta fica onde você soltar.
+
+### Marca-texto livre
+- Segurando o marca-texto: "No texto" (como antes, gruda nas linhas) ou "Livre", um traço
+  largo e translúcido feito à mão, para páginas escaneadas, tabelas e figuras.
+
+### Novo: números em sequência
+- Botão "Números": cada toque na página coloca um círculo com o próximo número
+  (1, 2, 3…). Ao escolher a ferramenta, a contagem continua do maior número da página.
+- Segurando o botão: mudar o próximo número (− e +), recomeçar do 1, tamanho
+  (pequeno, médio, grande) e contagem com letras (A, B, C).
+- O círculo usa a cor da caneta, e o número fica escuro sobre cores claras.
+- Apagar o número apaga o círculo junto. Desfazer volta a contagem.
+
+### Linha reta segurando no fim
+- Com a caneta ou o marca-texto livre, pare o dedo (ou a caneta) no fim do traço por meio
+  segundo: o traço vira uma linha reta do começo até ali, e dá para ajustar a ponta antes
+  de soltar. O aparelho vibra quando endireita.
+
+### Caixa de texto
+- Tamanhos P, M, G e GG, que acompanham o tamanho da página (antes era sempre 12 pt,
+  pequeno demais no celular e em páginas grandes ou escaneadas). O app lembra o último.
+- O botão "Inserir" fica cinza enquanto não há texto e acende ao digitar (no tema escuro
+  ele parecia escurecer justamente quando ligava).
+
+### Biblioteca
+- Para tirar um PDF da lista: segure o item ou toque no ⋮ do lado direito. O arquivo
+  continua no aparelho.
+
+### Quadrado e círculo
+- Contorno, preenchido (translúcido, dá para ler o que fica embaixo) ou tracejado.
+
+### Sublinhar
+- Reto ou ondulado.
+
 ## [0.5.0] - 2026-12-08
 
 ### Fonte nova: Figtree

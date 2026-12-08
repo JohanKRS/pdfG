@@ -10,6 +10,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,14 +32,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -343,6 +346,8 @@ private fun Leaves(modifier: Modifier) {
     }
 }
 
+/** Um PDF da lista. Segurar o item (ou tocar no ⋮) abre as opções, como tirar da lista. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RecentRow(r: RecentDoc, index: Int, size: LibSize, onClick: () -> Unit) {
     val c = Pd.c
@@ -352,7 +357,8 @@ private fun RecentRow(r: RecentDoc, index: Int, size: LibSize, onClick: () -> Un
     Box {
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surface)
-                .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+                .combinedClickable(onLongClickLabel = "Opções", onLongClick = { menu = true }, onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             DocBadge(r.name, index)
@@ -374,14 +380,30 @@ private fun RecentRow(r: RecentDoc, index: Int, size: LibSize, onClick: () -> Un
                 "${(pct * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, color = c.text,
                 modifier = Modifier.width(44.dp), textAlign = TextAlign.End,
             )
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight, "Mais opções", tint = c.text,
-                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).clickable { menu = true },
-            )
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Abrir") }, onClick = { menu = false; onClick() })
-            DropdownMenuItem(text = { Text("Tirar da lista") }, onClick = { menu = false; AppStore.removeRecent(r.uri) })
+            Spacer(Modifier.width(4.dp))
+            Box {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = "Mais opções") { menu = true },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.MoreVert, "Mais opções", tint = c.text, modifier = Modifier.size(24.dp)) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Abrir", style = MaterialTheme.typography.titleSmall) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowForward, null) },
+                        onClick = { menu = false; onClick() },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text("Tirar da lista", style = MaterialTheme.typography.titleSmall)
+                                Text("O arquivo continua no aparelho.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                            }
+                        },
+                        leadingIcon = { Icon(Icons.Filled.Close, null) },
+                        onClick = { menu = false; AppStore.removeRecent(r.uri) },
+                    )
+                }
+            }
         }
     }
 }

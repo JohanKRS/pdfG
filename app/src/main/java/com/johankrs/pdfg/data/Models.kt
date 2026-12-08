@@ -93,6 +93,21 @@ data class Settings(
     val backupFileName: String = "",
     val lastBackupAt: Long = 0,
     val lastBackupStatus: String = "",
+    /** Variações escolhidas segurando o ícone no dock (lembradas entre aberturas). */
+    val arrowStyle: String = "OPEN",
+    val shapeStyle: String = "OUTLINE",
+    val underlineWavy: Boolean = false,
+    /** Marca-texto livre (à mão, para páginas escaneadas) em vez de seguir o texto. */
+    val highlightFree: Boolean = false,
+    /** Números em sequência: 0 pequeno, 1 médio, 2 grande; letras (A, B, C) em vez de números. */
+    val numberSize: Int = 1,
+    val numberLetters: Boolean = false,
+    /** Espessura por ferramenta (nome da ferramenta -> pontos). */
+    val toolWidths: Map<String, Float> = emptyMap(),
+    /** Tamanho da caixa de texto: 0 P, 1 M, 2 G, 3 GG (relativo à largura da página). */
+    val textSizeIndex: Int = 1,
+    /** A dica "segure o botão para ver as variações" já apareceu. */
+    val toolOptionsHintShown: Boolean = false,
 )
 
 @Serializable

@@ -8,6 +8,7 @@ import com.artifex.mupdf.fitz.Document
 import com.artifex.mupdf.fitz.Matrix
 import com.artifex.mupdf.fitz.PDFAnnotation
 import com.artifex.mupdf.fitz.PDFDocument
+import com.artifex.mupdf.fitz.PDFObject
 import com.artifex.mupdf.fitz.PDFPage
 import com.artifex.mupdf.fitz.Point
 import com.artifex.mupdf.fitz.Quad
@@ -52,8 +53,20 @@ data class RectF(val x0: Float, val y0: Float, val x1: Float, val y1: Float) {
 
 data class AnnotInfo(val index: Int, val type: Int, val bounds: RectF)
 
-enum class MarkupKind { HIGHLIGHT, UNDERLINE, STRIKE }
+enum class MarkupKind { HIGHLIGHT, UNDERLINE, SQUIGGLY, STRIKE }
 enum class ShapeKind { RECT, CIRCLE, ARROW }
+
+/** Tipos de seta (como nos editores de captura de tela). */
+enum class ArrowStyle(val label: String) {
+    OPEN("Seta"), FILLED("Seta cheia"), POINTY("Seta pontuda"), FAT("Seta grossa"),
+    DOUBLE("Seta dupla"), CURVED("Seta curva"), DOT("Ponto e seta"), LINE("Linha"), DASHED("Linha tracejada");
+
+    /** A seta curva segue o caminho do dedo (as outras vão em linha reta). */
+    val followsPath get() = this == CURVED
+}
+
+/** Estilo do quadrado e do círculo. */
+enum class ShapeStyle(val label: String) { OUTLINE("Contorno"), FILLED("Preenchido"), DASHED("Tracejado") }
 
 /**
  * Envolve o MuPDF. TODAS as chamadas ao MuPDF passam por uma única thread
@@ -87,6 +100,93 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
             pdf.enableJournal()
             PdfEngine(pdf, file)
         }
+
+        private const val KEY_STEP = "PdfgStep"
+        private const val KEY_GROUP = "PdfgGroup"
+
+        /** Cor clara (amarelo, branco…): o número vai escuro por cima. */
+        private fun isLight(argb: Long): Boolean {
+            val r = (argb shr 16) and 0xFF; val g = (argb shr 8) and 0xFF; val b = argb and 0xFF
+            return 0.299 * r + 0.587 * g + 0.114 * b > 170
+        }
+
+        /** Contorno da seta grossa de [a] até [b]: haste com largura [w] e ponta mais larga. */
+        fun fatArrow(a: PtF, b: PtF, w: Float): List<PtF> {
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val len = kotlin.math.hypot(dx, dy).coerceAtLeast(1f)
+            val ux = dx / len; val uy = dy / len
+            val nx = -uy; val ny = ux
+            val head = min(len * 0.5f, w * 3.2f)
+            val hw = w * 1.6f
+            val tail = w * 0.3f
+            val sx = b.x - ux * head; val sy = b.y - uy * head
+            return listOf(
+                PtF(a.x + nx * tail, a.y + ny * tail),
+                PtF(sx + nx * w / 2, sy + ny * w / 2),
+                PtF(sx + nx * hw, sy + ny * hw),
+                PtF(b.x, b.y),
+                PtF(sx - nx * hw, sy - ny * hw),
+                PtF(sx - nx * w / 2, sy - ny * w / 2),
+                PtF(a.x - nx * tail, a.y - ny * tail),
+            )
+        }
+
+        /** Seta pontuda: começa fina como uma agulha e engrossa até a ponta. */
+        fun pointyArrow(a: PtF, b: PtF, w: Float): List<PtF> {
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val len = kotlin.math.hypot(dx, dy).coerceAtLeast(1f)
+            val ux = dx / len; val uy = dy / len
+            val nx = -uy; val ny = ux
+            val head = min(len * 0.45f, w * 3f)
+            val hw = w * 1.5f
+            val sx = b.x - ux * head; val sy = b.y - uy * head
+            return listOf(
+                PtF(a.x, a.y),
+                PtF(sx + nx * w / 2, sy + ny * w / 2),
+                PtF(sx + nx * hw, sy + ny * hw),
+                PtF(b.x, b.y),
+                PtF(sx - nx * hw, sy - ny * hw),
+                PtF(sx - nx * w / 2, sy - ny * w / 2),
+            )
+        }
+
+        /**
+         * Caminho da seta curva: tira os pontos muito juntos, suaviza o tremido do dedo
+         * e garante um último trecho firme para a ponta apontar na direção certa.
+         */
+        fun simplifyPath(points: List<PtF>, minStep: Float = 4f, maxPoints: Int = 80): List<PtF> {
+            if (points.size < 2) return points
+            val kept = ArrayList<PtF>()
+            kept.add(points.first())
+            for (p in points.drop(1)) {
+                val l = kept.last()
+                if (kotlin.math.hypot(p.x - l.x, p.y - l.y) >= minStep) kept.add(p)
+            }
+            val end = points.last()
+            // Tira os pontos colados no fim (a ponta ficaria torta) e fecha no ponto final.
+            while (kept.size > 1 && kotlin.math.hypot(end.x - kept.last().x, end.y - kept.last().y) < minStep * 2.5f) kept.removeAt(kept.lastIndex)
+            kept.add(end)
+            val thin = if (kept.size > maxPoints) {
+                val step = kept.size.toFloat() / maxPoints
+                (0 until maxPoints - 1).map { kept[(it * step).toInt()] } + kept.last()
+            } else kept
+            if (thin.size < 4) return thin
+            return thin.mapIndexed { k, p ->
+                if (k == 0 || k == thin.lastIndex) p
+                else PtF((thin[k - 1].x + p.x * 2 + thin[k + 1].x) / 4f, (thin[k - 1].y + p.y * 2 + thin[k + 1].y) / 4f)
+            }
+        }
+
+        /**
+         * Texto tirado do PDF para mostrar na tela: sem quebras nem caracteres de controle.
+         * Um "\r" no meio do texto derruba o app em Androids antigos (bug do Android no
+         * MeasuredParagraph, corrigido só no Android 15).
+         */
+        fun safeForUi(s: String): String =
+            s.map { ch -> if (ch < ' ' || ch == '\u2028' || ch == '\u2029' || ch == '\u0085') ' ' else ch }
+                .joinToString("").replace(Regex(" {2,}"), " ").trim()
 
         private fun rgb(argb: Long): FloatArray = floatArrayOf(
             ((argb shr 16) and 0xFF) / 255f, ((argb shr 8) and 0xFF) / 255f, (argb and 0xFF) / 255f,
@@ -203,7 +303,7 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
             val bottom = qs.maxOf { it.bottom }
             val mid = (top + bottom) / 2f
             val line = runCatching { st.copy(Point(b.x0, mid), Point(b.x1, mid)) }.getOrNull().orEmpty()
-            qs to line.replace('\n', ' ').trim()
+            qs to safeForUi(line)
         }
     }
 
@@ -226,7 +326,12 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
         operation("Apagar") {
             val p = page(i)
             val list: Array<PDFAnnotation> = p.annotations ?: return@operation
-            if (index in list.indices) p.deleteAnnotation(list[index])
+            if (index in list.indices) {
+                // Número em sequência: o círculo e o número saem juntos.
+                val group = groupOf(list[index])
+                if (group != null) list.filter { groupOf(it) == group }.forEach { p.deleteAnnotation(it) }
+                else p.deleteAnnotation(list[index])
+            }
             p.update()
         }
     }
@@ -238,6 +343,7 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
             val type = when (kind) {
                 MarkupKind.HIGHLIGHT -> PDFAnnotation.TYPE_HIGHLIGHT
                 MarkupKind.UNDERLINE -> PDFAnnotation.TYPE_UNDERLINE
+                MarkupKind.SQUIGGLY -> PDFAnnotation.TYPE_SQUIGGLY
                 MarkupKind.STRIKE -> PDFAnnotation.TYPE_STRIKE_OUT
             }
             val a = p.createAnnotation(type)
@@ -248,7 +354,8 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
         }
     }
 
-    suspend fun addInk(i: Int, stroke: List<PtF>, color: Long, width: Float) = onDoc {
+    /** Traço à mão. [opacity] < 1 deixa translúcido (marca-texto livre). */
+    suspend fun addInk(i: Int, stroke: List<PtF>, color: Long, width: Float, opacity: Float = 1f) = onDoc {
         if (stroke.isEmpty()) return@onDoc
         operation("Caneta") {
             val p = page(i)
@@ -257,23 +364,20 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
             a.setInkList(arrayOf(pts.map { Point(it.x, it.y) }.toTypedArray()))
             a.setColor(rgb(color))
             a.setBorderWidth(width)
+            if (opacity < 1f) a.getObject().put("CA", doc.newReal(opacity))
             a.update()
             p.update()
         }
     }
 
-    suspend fun addShape(i: Int, kind: ShapeKind, a: PtF, b: PtF, color: Long, width: Float) = onDoc {
+    suspend fun addShape(
+        i: Int, kind: ShapeKind, a: PtF, b: PtF, color: Long, width: Float,
+        arrow: ArrowStyle = ArrowStyle.OPEN, style: ShapeStyle = ShapeStyle.OUTLINE,
+    ) = onDoc {
         operation("Forma") {
             val p = page(i)
             when (kind) {
-                ShapeKind.ARROW -> {
-                    val an = p.createAnnotation(PDFAnnotation.TYPE_LINE)
-                    an.setLine(Point(a.x, a.y), Point(b.x, b.y))
-                    an.setLineEndingStyles(PDFAnnotation.LINE_ENDING_NONE, PDFAnnotation.LINE_ENDING_OPEN_ARROW)
-                    an.setColor(rgb(color))
-                    an.setBorderWidth(width)
-                    an.update()
-                }
+                ShapeKind.ARROW -> addArrow(p, a, b, arrow, color, width)
                 ShapeKind.RECT, ShapeKind.CIRCLE -> {
                     val an = p.createAnnotation(
                         if (kind == ShapeKind.RECT) PDFAnnotation.TYPE_SQUARE else PDFAnnotation.TYPE_CIRCLE
@@ -281,11 +385,136 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
                     an.setRect(Rect(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)))
                     an.setColor(rgb(color))
                     an.setBorderWidth(width)
+                    when (style) {
+                        ShapeStyle.OUTLINE -> {}
+                        // Preenchido translúcido: dá para ler o que fica embaixo.
+                        ShapeStyle.FILLED -> { putColor(an, "IC", color); an.getObject().put("CA", doc.newReal(0.35f)) }
+                        ShapeStyle.DASHED -> dashed(an, width)
+                    }
                     an.update()
                 }
             }
             p.update()
         }
+    }
+
+    private fun addArrow(p: PDFPage, a: PtF, b: PtF, style: ArrowStyle, color: Long, width: Float) {
+        if (style == ArrowStyle.FAT || style == ArrowStyle.POINTY) {
+            // Seta grossa / pontuda: um polígono preenchido (haste + ponta larga).
+            val w = 6f + width * 2f
+            val outline = if (style == ArrowStyle.FAT) fatArrow(a, b, w) else pointyArrow(a, b, w)
+            val an = p.createAnnotation(PDFAnnotation.TYPE_POLYGON)
+            an.setVertices(outline.map { Point(it.x, it.y) }.toTypedArray())
+            an.setColor(rgb(color))
+            putColor(an, "IC", color)
+            an.setBorderWidth(1f)
+            an.update()
+            return
+        }
+        val an = p.createAnnotation(PDFAnnotation.TYPE_LINE)
+        an.setLine(Point(a.x, a.y), Point(b.x, b.y))
+        val none = PDFAnnotation.LINE_ENDING_NONE
+        val (start, end) = when (style) {
+            ArrowStyle.OPEN -> none to PDFAnnotation.LINE_ENDING_OPEN_ARROW
+            ArrowStyle.FILLED, ArrowStyle.CURVED -> none to PDFAnnotation.LINE_ENDING_CLOSED_ARROW
+            ArrowStyle.DOUBLE -> PDFAnnotation.LINE_ENDING_OPEN_ARROW to PDFAnnotation.LINE_ENDING_OPEN_ARROW
+            ArrowStyle.DOT -> PDFAnnotation.LINE_ENDING_CIRCLE to PDFAnnotation.LINE_ENDING_CLOSED_ARROW
+            else -> none to none
+        }
+        an.setLineEndingStyles(start, end)
+        an.setColor(rgb(color))
+        // Ponta cheia e bolinha são preenchidas com a mesma cor.
+        if (style == ArrowStyle.FILLED || style == ArrowStyle.DOT || style == ArrowStyle.CURVED) putColor(an, "IC", color)
+        an.setBorderWidth(width)
+        if (style == ArrowStyle.DASHED) dashed(an, width)
+        an.update()
+    }
+
+    /** Seta curva: segue o caminho desenhado (PolyLine) com a ponta cheia no fim. */
+    suspend fun addPathArrow(i: Int, path: List<PtF>, color: Long, width: Float) = onDoc {
+        val pts = simplifyPath(path)
+        if (pts.size < 2) return@onDoc
+        operation("Forma") {
+            val p = page(i)
+            val an = p.createAnnotation(PDFAnnotation.TYPE_POLY_LINE)
+            an.setVertices(pts.map { Point(it.x, it.y) }.toTypedArray())
+            an.setLineEndingStyles(PDFAnnotation.LINE_ENDING_NONE, PDFAnnotation.LINE_ENDING_CLOSED_ARROW)
+            an.setColor(rgb(color))
+            putColor(an, "IC", color)
+            an.setBorderWidth(width)
+            an.update()
+            p.update()
+        }
+    }
+
+    /**
+     * Número em sequência: círculo cheio com o número (ou letra, [label]) em negrito
+     * por cima. As duas anotações andam juntas e guardam [n] para a contagem continuar.
+     */
+    suspend fun addNumber(i: Int, center: PtF, n: Int, label: String, color: Long, radius: Float) = onDoc {
+        operation("Número") {
+            val p = page(i)
+            val group = "n" + System.nanoTime().toString(36)
+            val cx = center.x
+            val cy = center.y
+            val r = radius
+            val circle = p.createAnnotation(PDFAnnotation.TYPE_CIRCLE)
+            circle.setRect(Rect(cx - r, cy - r, cx + r, cy + r))
+            circle.setColor(rgb(color))
+            putColor(circle, "IC", color)
+            circle.setBorderWidth(0f)
+            tagNumber(circle, n, group)
+            circle.update()
+
+            val fs = r * when (label.length) { 1 -> 1.2f; 2 -> 0.95f; else -> 0.72f }
+            val text = p.createAnnotation(PDFAnnotation.TYPE_FREE_TEXT)
+            text.setRect(Rect(cx - r * 1.5f, cy - fs * 0.66f, cx + r * 1.5f, cy + fs * 0.7f))
+            text.setContents(label)
+            text.setDefaultAppearance("Helv", fs, if (isLight(color)) rgb(0xFF131A15) else floatArrayOf(1f, 1f, 1f))
+            text.getObject().put("Q", doc.newInteger(1)) // centralizado
+            text.setBorderWidth(0f)
+            tagNumber(text, n, group)
+            text.update()
+            runCatching { restyleFont(text, "Helvetica-Bold") }
+            p.update()
+        }
+    }
+
+    /** Maior número em sequência já colocado na página (0 se nenhum). */
+    suspend fun maxNumber(i: Int): Int = onDoc {
+        page(i).annotations.orEmpty().maxOfOrNull { a ->
+            runCatching { a.getObject().get(KEY_STEP).let { if (it.isNull) 0 else it.asInteger() } }.getOrDefault(0)
+        } ?: 0
+    }
+
+    private fun tagNumber(a: PDFAnnotation, n: Int, group: String) {
+        a.getObject().put(KEY_STEP, doc.newInteger(n))
+        a.getObject().put(KEY_GROUP, doc.newString(group))
+    }
+
+    private fun groupOf(a: PDFAnnotation): String? =
+        runCatching { a.getObject().get(KEY_GROUP).let { if (it.isNull) null else it.asString() } }.getOrNull()
+
+    private fun colorArray(color: Long): PDFObject {
+        val arr = doc.newArray()
+        rgb(color).forEach { arr.push(doc.newReal(it)) }
+        return arr
+    }
+
+    private fun putColor(an: PDFAnnotation, key: String, color: Long) {
+        an.getObject().put(key, colorArray(color))
+    }
+
+    /** Traço tracejado (o padrão acompanha a espessura). */
+    private fun dashed(an: PDFAnnotation, width: Float) {
+        val bs = doc.newDictionary()
+        bs.put("W", doc.newReal(width))
+        bs.put("S", doc.newName("D"))
+        val dash = doc.newArray()
+        dash.push(doc.newReal(max(3f, width * 3f)))
+        dash.push(doc.newReal(max(2f, width * 2f)))
+        bs.put("D", dash)
+        an.getObject().put("BS", bs)
     }
 
     /**

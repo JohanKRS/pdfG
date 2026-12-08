@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -31,10 +32,12 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.johankrs.pdfg.pdf.MarkupKind
@@ -46,11 +49,8 @@ import com.johankrs.pdfg.ui.Pd
 import com.johankrs.pdfg.ui.PdButton
 import com.johankrs.pdfg.ui.PdButtonStyle
 import com.johankrs.pdfg.ui.toColor
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
  * Uma página: imagem renderizada pelo MuPDF + uma camada por cima para
@@ -85,6 +85,7 @@ fun PageView(
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragEnd by remember { mutableStateOf<Offset?>(null) }
 
+    val haptic = LocalHapticFeedback.current
     val tool = vm.tool
     val gesture = when (tool) {
         null -> Modifier
@@ -94,6 +95,20 @@ fun PageView(
         Tool.TEXT -> Modifier.pointerInput(tool, scale, geom) {
             detectTapGestures { o -> onTextRequest(index, toPage(o)) }
         }
+        // Números em sequência: cada toque coloca o próximo número.
+        Tool.NUMBER -> Modifier.pointerInput(tool, scale, geom, stylusOnly) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                if (stylusOnly && down.type != PointerType.Stylus) return@awaitEachGesture
+                val start = down.position
+                val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                val moved = hypot(up.position.x - start.x, up.position.y - start.y)
+                if (moved < viewConfiguration.touchSlop) {
+                    up.consume()
+                    vm.commitNumber(index, toPage(start))
+                }
+            }
+        }
         else -> Modifier.pointerInput(tool, scale, geom, stylusOnly) {
             awaitEachGesture {
                 val down = awaitFirstDown()
@@ -102,16 +117,51 @@ fun PageView(
                 val start = down.position
                 dragStart = start; dragEnd = start
                 livePoints.clear(); livePoints.add(start)
+                // Caneta, seta curva e marca-texto livre seguem o caminho do dedo.
+                val freehand = tool == Tool.PEN ||
+                    (tool == Tool.ARROW && vm.arrowStyle.followsPath) ||
+                    (tool == Tool.HIGHLIGHT && vm.highlightFree)
+                // Segurar parado no fim do traço (caneta e marca-texto livre) deixa a linha
+                // reta do começo até o dedo; dá para ajustar a ponta antes de soltar.
+                val canStraighten = tool == Tool.PEN || (tool == Tool.HIGHLIGHT && freehand)
+                val stillRadius = 6.dp.toPx()
+                var straight = false
+                var anchor = start
+                var stillSince = System.currentTimeMillis()
                 var finished = false
                 while (true) {
-                    val ev = awaitPointerEvent()
+                    val ev = if (canStraighten && !straight) {
+                        val wait = (HOLD_TO_STRAIGHTEN_MS - (System.currentTimeMillis() - stillSince)).coerceAtLeast(10L)
+                        withTimeoutOrNull(wait) { awaitPointerEvent() }
+                    } else {
+                        awaitPointerEvent()
+                    }
+                    if (ev == null) {
+                        // Dedo parado: vira reta se já desenhou um trecho de verdade.
+                        if (System.currentTimeMillis() - stillSince >= HOLD_TO_STRAIGHTEN_MS &&
+                            hypot(anchor.x - start.x, anchor.y - start.y) > stillRadius * 3
+                        ) {
+                            straight = true
+                            livePoints.clear(); livePoints.add(start); livePoints.add(anchor)
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        } else {
+                            stillSince = System.currentTimeMillis()
+                        }
+                        continue
+                    }
                     if (ev.changes.count { it.pressed } > 1) break // dois dedos: cancela (zoom/rolagem)
                     val c = ev.changes.firstOrNull { it.id == down.id } ?: break
                     if (!c.pressed) { finished = true; break }
                     c.consume()
                     val p = c.position
                     dragEnd = p
-                    if (tool == Tool.PEN) {
+                    if (hypot(p.x - anchor.x, p.y - anchor.y) > stillRadius) {
+                        anchor = p
+                        stillSince = System.currentTimeMillis()
+                    }
+                    if (straight) {
+                        if (livePoints.size == 2) livePoints[1] = p else { livePoints.clear(); livePoints.add(start); livePoints.add(p) }
+                    } else if (freehand) {
                         val last = livePoints.last()
                         if (hypot(p.x - last.x, p.y - last.y) > 1.5f) livePoints.add(p)
                     } else if (tool == Tool.HIGHLIGHT || tool == Tool.UNDERLINE || tool == Tool.STRIKE) {
@@ -122,12 +172,16 @@ fun PageView(
                 if (finished) {
                     when (tool) {
                         Tool.PEN -> vm.commitInk(index, livePoints.map { toPage(it) })
-                        Tool.HIGHLIGHT -> vm.commitMarkup(index, MarkupKind.HIGHLIGHT, toPage(start), toPage(end))
+                        Tool.HIGHLIGHT ->
+                            if (freehand) vm.commitFreeHighlight(index, livePoints.map { toPage(it) })
+                            else vm.commitMarkup(index, MarkupKind.HIGHLIGHT, toPage(start), toPage(end))
                         Tool.UNDERLINE -> vm.commitMarkup(index, MarkupKind.UNDERLINE, toPage(start), toPage(end))
                         Tool.STRIKE -> vm.commitMarkup(index, MarkupKind.STRIKE, toPage(start), toPage(end))
                         Tool.RECT -> vm.commitShape(index, ShapeKind.RECT, toPage(start), toPage(end))
                         Tool.CIRCLE -> vm.commitShape(index, ShapeKind.CIRCLE, toPage(start), toPage(end))
-                        Tool.ARROW -> vm.commitShape(index, ShapeKind.ARROW, toPage(start), toPage(end))
+                        Tool.ARROW ->
+                            if (freehand) vm.commitPathArrow(index, livePoints.map { toPage(it) })
+                            else vm.commitShape(index, ShapeKind.ARROW, toPage(start), toPage(end))
                         else -> {}
                     }
                 } else {
@@ -175,12 +229,35 @@ fun PageView(
                         }
                         drawPath(path, color, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     }
-                    Tool.RECT -> drawRect(color, topLeft = Offset(minOf(s.x, e.x), minOf(s.y, e.y)),
-                        size = Size(kotlin.math.abs(e.x - s.x), kotlin.math.abs(e.y - s.y)), style = Stroke(stroke))
-                    Tool.CIRCLE -> drawOval(color, topLeft = Offset(minOf(s.x, e.x), minOf(s.y, e.y)),
-                        size = Size(kotlin.math.abs(e.x - s.x), kotlin.math.abs(e.y - s.y)), style = Stroke(stroke))
-                    Tool.ARROW -> drawArrow(s, e, color, stroke)
-                    Tool.HIGHLIGHT, Tool.UNDERLINE, Tool.STRIKE -> if (vm.previewPage != index || vm.previewQuads.isEmpty()) {
+                    Tool.RECT, Tool.CIRCLE -> drawShapeStyle(
+                        tool == Tool.CIRCLE, vm.shapeStyle, Offset(minOf(s.x, e.x), minOf(s.y, e.y)),
+                        Size(kotlin.math.abs(e.x - s.x), kotlin.math.abs(e.y - s.y)), color, stroke,
+                    )
+                    Tool.ARROW -> if (vm.arrowStyle.followsPath) {
+                        drawPathArrow(livePoints.toList(), color, stroke, head = (stroke * 4.5f).coerceAtLeast(16f))
+                    } else {
+                        drawArrowStyle(
+                            vm.arrowStyle, s, e, color, stroke,
+                            head = (stroke * 4.5f).coerceAtLeast(16f),
+                            fatWidth = (6f + vm.strokeWidth * 2f) * scale,
+                        )
+                    }
+                    Tool.HIGHLIGHT -> if (vm.highlightFree) {
+                        if (livePoints.size > 1) {
+                            val path = Path().apply {
+                                moveTo(livePoints[0].x, livePoints[0].y)
+                                for (k in 1 until livePoints.size) lineTo(livePoints[k].x, livePoints[k].y)
+                            }
+                            drawPath(
+                                path, color.copy(alpha = FREE_HIGHLIGHT_OPACITY),
+                                style = Stroke(FREE_HIGHLIGHT_WIDTH * scale, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            )
+                        }
+                    } else if (vm.previewPage != index || vm.previewQuads.isEmpty()) {
+                        drawRect(color.copy(alpha = 0.2f), topLeft = Offset(minOf(s.x, e.x), minOf(s.y, e.y)),
+                            size = Size(kotlin.math.abs(e.x - s.x), kotlin.math.abs(e.y - s.y)))
+                    }
+                    Tool.UNDERLINE, Tool.STRIKE -> if (vm.previewPage != index || vm.previewQuads.isEmpty()) {
                         // Sem texto detectado ainda: mostra o retângulo do arraste.
                         drawRect(color.copy(alpha = 0.2f), topLeft = Offset(minOf(s.x, e.x), minOf(s.y, e.y)),
                             size = Size(kotlin.math.abs(e.x - s.x), kotlin.math.abs(e.y - s.y)))
@@ -228,12 +305,5 @@ private fun DrawScope.drawQuad(q: QuadF, toScreen: (Float, Float) -> Offset, col
     drawPath(p, color)
 }
 
-private fun DrawScope.drawArrow(s: Offset, e: Offset, color: Color, width: Float) {
-    drawLine(color, s, e, strokeWidth = width, cap = StrokeCap.Round)
-    val ang = atan2(e.y - s.y, e.x - s.x)
-    val len = (width * 4f).coerceAtLeast(18f)
-    for (d in listOf(-0.5f, 0.5f)) {
-        val a = ang + Math.PI.toFloat() + d
-        drawLine(color, e, Offset(e.x + len * cos(a), e.y + len * sin(a)), strokeWidth = width, cap = StrokeCap.Round)
-    }
-}
+/** Tempo parado no fim do traço para ele virar uma linha reta. */
+private const val HOLD_TO_STRAIGHTEN_MS = 550L
