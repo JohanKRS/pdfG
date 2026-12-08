@@ -3,15 +3,20 @@
 ## [0.6.0] - 2026-12-08
 
 ### Segure o botão para ver as variações
-- Seta, quadrado, círculo, números, caneta e sublinhar têm um triângulo no canto:
+- Marca-texto, seta, quadrado, círculo, números, caneta e sublinhar têm um triângulo no canto:
   segure o botão para escolher a variação. Um toque simples usa a última escolhida,
   e o ícone mostra qual é. As escolhas ficam guardadas para a próxima vez.
 - A espessura saiu do botão separado e foi para dentro dessas variações (fina, média ou
   grossa), e cada ferramenta lembra a sua: dá para ter caneta fina e seta grossa.
 
 ### Setas
-- Sete tipos, como nos editores de captura de tela: seta, seta cheia, seta grossa,
-  seta dupla, ponto e seta, linha e linha tracejada.
+- Nove tipos, como no OmaSnap e nos editores de captura de tela: seta, seta cheia,
+  seta pontuda, seta grossa, seta dupla, seta curva, ponto e seta, linha e linha tracejada.
+- A seta curva segue o caminho do dedo ou da caneta, e a ponta fica onde você soltar.
+
+### Marca-texto livre
+- Segurando o marca-texto: "No texto" (como antes, gruda nas linhas) ou "Livre", um traço
+  largo e translúcido feito à mão, para páginas escaneadas, tabelas e figuras.
 
 ### Novo: números em sequência
 - Botão "Números": cada toque na página coloca um círculo com o próximo número

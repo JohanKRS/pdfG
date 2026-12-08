@@ -149,10 +149,20 @@ class PdfEngineTest {
         val styled = e.annotations(1)
         assertEquals(ArrowStyle.entries.size + ShapeStyle.entries.size * 2, styled.size)
         assertTrue("a seta grossa é um polígono", styled.any { it.type == PDFAnnotation.TYPE_POLYGON })
-        // A seta grossa (3ª) precisa ficar onde foi desenhada: de (80, 200) a (300, 220).
-        val fat = styled.first { it.type == PDFAnnotation.TYPE_POLYGON }.bounds
-        assertTrue("seta grossa fora do lugar: $fat", fat.y0 > 160f && fat.y1 < 260f && fat.x0 > 50f && fat.x1 < 330f)
+        // A seta pontuda (3ª) precisa ficar onde foi desenhada: de (80, 200) a (300, 220).
+        val pointy = styled.first { it.type == PDFAnnotation.TYPE_POLYGON }.bounds
+        assertTrue("seta pontuda fora do lugar: $pointy", pointy.y0 > 160f && pointy.y1 < 260f && pointy.x0 > 50f && pointy.x1 < 330f)
+        assertEquals("seta pontuda e seta grossa são polígonos", 2, styled.count { it.type == PDFAnnotation.TYPE_POLYGON })
         assertNotEquals("as setas deveriam aparecer na página", blank.sameAs(e.render(1, 400)), true)
+
+        // Seta curva (segue o caminho) e marca-texto livre (traço translúcido).
+        val curve = (0..40).map { k -> PtF(80f + k * 6f, 720f - 50f * kotlin.math.sin(k / 40.0 * Math.PI).toFloat()) }
+        e.addPathArrow(1, curve, 0xFFE53935, 2f)
+        val curved = e.annotations(1).first { it.type == PDFAnnotation.TYPE_POLY_LINE }.bounds
+        assertTrue("seta curva fora do lugar: $curved", curved.y0 > 650f && curved.y1 < 740f && curved.x0 > 60f && curved.x1 < 340f)
+        e.addInk(1, listOf(PtF(80f, 800f), PtF(300f, 800f)), 0xFFFFD60A, 12f, opacity = 0.4f)
+        val page1 = e.annotations(1).size
+        assertEquals(styled.size + 2, page1)
 
         e.addMarkup(0, MarkupKind.SQUIGGLY, e.textQuads(0, PtF(70f, 115f), PtF(400f, 125f)), 0xFF1E88E5)
         assertTrue(e.annotations(0).any { it.type == PDFAnnotation.TYPE_SQUIGGLY })
@@ -182,7 +192,7 @@ class PdfEngineTest {
         val again = PdfEngine.open(f)
         assertEquals(3, again.maxNumber(0))
         assertEquals(1 + 6, again.annotations(0).size)
-        assertEquals(styled.size, again.annotations(1).size)
+        assertEquals(page1, again.annotations(1).size)
         again.close()
     }
 

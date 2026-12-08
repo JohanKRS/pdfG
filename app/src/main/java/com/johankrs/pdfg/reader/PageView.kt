@@ -114,6 +114,10 @@ fun PageView(
                 val start = down.position
                 dragStart = start; dragEnd = start
                 livePoints.clear(); livePoints.add(start)
+                // Caneta, seta curva e marca-texto livre seguem o caminho do dedo.
+                val freehand = tool == Tool.PEN ||
+                    (tool == Tool.ARROW && vm.arrowStyle.followsPath) ||
+                    (tool == Tool.HIGHLIGHT && vm.highlightFree)
                 var finished = false
                 while (true) {
                     val ev = awaitPointerEvent()
@@ -123,7 +127,7 @@ fun PageView(
                     c.consume()
                     val p = c.position
                     dragEnd = p
-                    if (tool == Tool.PEN) {
+                    if (freehand) {
                         val last = livePoints.last()
                         if (hypot(p.x - last.x, p.y - last.y) > 1.5f) livePoints.add(p)
                     } else if (tool == Tool.HIGHLIGHT || tool == Tool.UNDERLINE || tool == Tool.STRIKE) {
@@ -134,12 +138,16 @@ fun PageView(
                 if (finished) {
                     when (tool) {
                         Tool.PEN -> vm.commitInk(index, livePoints.map { toPage(it) })
-                        Tool.HIGHLIGHT -> vm.commitMarkup(index, MarkupKind.HIGHLIGHT, toPage(start), toPage(end))
+                        Tool.HIGHLIGHT ->
+                            if (freehand) vm.commitFreeHighlight(index, livePoints.map { toPage(it) })
+                            else vm.commitMarkup(index, MarkupKind.HIGHLIGHT, toPage(start), toPage(end))
                         Tool.UNDERLINE -> vm.commitMarkup(index, MarkupKind.UNDERLINE, toPage(start), toPage(end))
                         Tool.STRIKE -> vm.commitMarkup(index, MarkupKind.STRIKE, toPage(start), toPage(end))
                         Tool.RECT -> vm.commitShape(index, ShapeKind.RECT, toPage(start), toPage(end))
                         Tool.CIRCLE -> vm.commitShape(index, ShapeKind.CIRCLE, toPage(start), toPage(end))
-                        Tool.ARROW -> vm.commitShape(index, ShapeKind.ARROW, toPage(start), toPage(end))
+                        Tool.ARROW ->
+                            if (freehand) vm.commitPathArrow(index, livePoints.map { toPage(it) })
+                            else vm.commitShape(index, ShapeKind.ARROW, toPage(start), toPage(end))
                         else -> {}
                     }
                 } else {
@@ -191,12 +199,31 @@ fun PageView(
                         tool == Tool.CIRCLE, vm.shapeStyle, Offset(minOf(s.x, e.x), minOf(s.y, e.y)),
                         Size(kotlin.math.abs(e.x - s.x), kotlin.math.abs(e.y - s.y)), color, stroke,
                     )
-                    Tool.ARROW -> drawArrowStyle(
-                        vm.arrowStyle, s, e, color, stroke,
-                        head = (stroke * 4.5f).coerceAtLeast(16f),
-                        fatWidth = (6f + vm.strokeWidth * 2f) * scale,
-                    )
-                    Tool.HIGHLIGHT, Tool.UNDERLINE, Tool.STRIKE -> if (vm.previewPage != index || vm.previewQuads.isEmpty()) {
+                    Tool.ARROW -> if (vm.arrowStyle.followsPath) {
+                        drawPathArrow(livePoints.toList(), color, stroke, head = (stroke * 4.5f).coerceAtLeast(16f))
+                    } else {
+                        drawArrowStyle(
+                            vm.arrowStyle, s, e, color, stroke,
+                            head = (stroke * 4.5f).coerceAtLeast(16f),
+                            fatWidth = (6f + vm.strokeWidth * 2f) * scale,
+                        )
+                    }
+                    Tool.HIGHLIGHT -> if (vm.highlightFree) {
+                        if (livePoints.size > 1) {
+                            val path = Path().apply {
+                                moveTo(livePoints[0].x, livePoints[0].y)
+                                for (k in 1 until livePoints.size) lineTo(livePoints[k].x, livePoints[k].y)
+                            }
+                            drawPath(
+                                path, color.copy(alpha = FREE_HIGHLIGHT_OPACITY),
+                                style = Stroke(FREE_HIGHLIGHT_WIDTH * scale, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            )
+                        }
+                    } else if (vm.previewPage != index || vm.previewQuads.isEmpty()) {
+                        drawRect(color.copy(alpha = 0.2f), topLeft = Offset(minOf(s.x, e.x), minOf(s.y, e.y)),
+                            size = Size(kotlin.math.abs(e.x - s.x), kotlin.math.abs(e.y - s.y)))
+                    }
+                    Tool.UNDERLINE, Tool.STRIKE -> if (vm.previewPage != index || vm.previewQuads.isEmpty()) {
                         // Sem texto detectado ainda: mostra o retângulo do arraste.
                         drawRect(color.copy(alpha = 0.2f), topLeft = Offset(minOf(s.x, e.x), minOf(s.y, e.y)),
                             size = Size(kotlin.math.abs(e.x - s.x), kotlin.math.abs(e.y - s.y)))

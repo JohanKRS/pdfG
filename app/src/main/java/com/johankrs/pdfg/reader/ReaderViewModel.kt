@@ -60,11 +60,15 @@ enum class Tool(val label: String) {
     val isDrag get() = this != SELECT && this != TEXT && this != NUMBER
     val hasWidth get() = this == PEN || this == RECT || this == CIRCLE || this == ARROW
     /** Segurar o ícone no dock abre as variações desta ferramenta. */
-    val hasOptions get() = hasWidth || this == NUMBER || this == UNDERLINE
+    val hasOptions get() = hasWidth || this == NUMBER || this == UNDERLINE || this == HIGHLIGHT
 }
 
 /** Espessuras oferecidas (pontos do PDF). */
 val STROKE_WIDTHS = listOf(1f, 2f, 4.5f)
+
+/** Marca-texto livre: largura (pontos do PDF) e opacidade. */
+const val FREE_HIGHLIGHT_WIDTH = 12f
+const val FREE_HIGHLIGHT_OPACITY = 0.4f
 
 /** Raio do círculo dos números: pequeno, médio, grande (pontos do PDF). */
 val NUMBER_RADII = listOf(8f, 11f, 15f)
@@ -138,6 +142,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     var underlineWavy by mutableStateOf(AppStore.settings.underlineWavy)
         private set
     fun chooseUnderlineWavy(v: Boolean) { underlineWavy = v; AppStore.updateSettings { it.copy(underlineWavy = v) } }
+    var highlightFree by mutableStateOf(AppStore.settings.highlightFree)
+        private set
+    fun chooseHighlightFree(v: Boolean) { highlightFree = v; AppStore.updateSettings { it.copy(highlightFree = v) } }
 
     // Números em sequência
     var numberSize by mutableIntStateOf(AppStore.settings.numberSize.coerceIn(0, NUMBER_RADII.lastIndex))
@@ -459,6 +466,21 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         val w = widthOf(when (kind) { ShapeKind.RECT -> Tool.RECT; ShapeKind.CIRCLE -> Tool.CIRCLE; ShapeKind.ARROW -> Tool.ARROW })
         val arrow = arrowStyle; val style = shapeStyle
         edit(page, "inserir a forma") { it.addShape(page, kind, a, b, color, w, arrow, style) }
+    }
+
+    /** Seta curva: segue o caminho desenhado. */
+    fun commitPathArrow(page: Int, path: List<PtF>) {
+        if (path.size < 2) return
+        val first = path.first(); val last = path.last()
+        if (path.size < 4 && kotlin.math.abs(first.x - last.x) < 3f && kotlin.math.abs(first.y - last.y) < 3f) return
+        val color = penColor; val w = widthOf(Tool.ARROW)
+        edit(page, "inserir a seta") { it.addPathArrow(page, path, color, w) }
+    }
+
+    /** Marca-texto livre: traço largo e translúcido, para páginas escaneadas ou figuras. */
+    fun commitFreeHighlight(page: Int, stroke: List<PtF>) {
+        val color = highlightColor
+        edit(page, "marcar") { it.addInk(page, stroke, color, FREE_HIGHLIGHT_WIDTH, opacity = FREE_HIGHLIGHT_OPACITY) }
     }
 
     fun commitNumber(page: Int, center: PtF) {

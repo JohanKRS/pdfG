@@ -157,7 +157,7 @@ private fun ToolsTop(vm: ReaderViewModel, horizontal: Boolean, btn: Dp) {
     val data by AppStore.data.collectAsState()
     val tool = vm.tool
     DockTool(vm, Tool.SELECT, btn, Modifier.rotate(-90f))
-    DockTool(vm, Tool.HIGHLIGHT, btn)
+    OptionTool(vm, Tool.HIGHLIGHT, btn, horizontal)
     val usesHighlight = tool == null || tool == Tool.HIGHLIGHT || tool == Tool.SELECT
     ColorGrid(
         palette = if (usesHighlight) data.settings.highlightColors else data.settings.penColors,

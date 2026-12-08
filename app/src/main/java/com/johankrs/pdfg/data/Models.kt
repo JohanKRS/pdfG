@@ -97,6 +97,8 @@ data class Settings(
     val arrowStyle: String = "OPEN",
     val shapeStyle: String = "OUTLINE",
     val underlineWavy: Boolean = false,
+    /** Marca-texto livre (à mão, para páginas escaneadas) em vez de seguir o texto. */
+    val highlightFree: Boolean = false,
     /** Números em sequência: 0 pequeno, 1 médio, 2 grande; letras (A, B, C) em vez de números. */
     val numberSize: Int = 1,
     val numberLetters: Boolean = false,

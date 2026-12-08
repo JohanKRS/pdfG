@@ -151,10 +151,10 @@ private fun ToolOptions(vm: ReaderViewModel, t: Tool, close: () -> Unit) {
         when (t) {
             Tool.ARROW -> {
                 OptionsTitle("Tipo de seta")
-                ArrowStyle.entries.chunked(2).forEach { row ->
+                ArrowStyle.entries.chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         row.forEach { st ->
-                            OptionTile(st.label, vm.arrowStyle == st, onClick = { vm.chooseArrowStyle(st); close() }) {
+                            OptionTile(st.label, vm.arrowStyle == st, width = 104.dp, onClick = { vm.chooseArrowStyle(st); close() }) {
                                 Canvas(Modifier.size(64.dp, 22.dp)) {
                                     val m = 5.dp.toPx()
                                     drawArrowStyle(
@@ -186,6 +186,30 @@ private fun ToolOptions(vm: ReaderViewModel, t: Tool, close: () -> Unit) {
                 WidthOptions(vm, t, close)
             }
             Tool.PEN -> WidthOptions(vm, t, close)
+            Tool.HIGHLIGHT -> {
+                OptionsTitle("Marca-texto")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(false to "No texto", true to "Livre").forEach { (free, label) ->
+                        OptionTile(label, vm.highlightFree == free, onClick = { vm.chooseHighlightFree(free); close() }) {
+                            Canvas(Modifier.size(64.dp, 22.dp)) {
+                                val y = size.height / 2
+                                val hl = Color(0xFFFFD60A)
+                                if (free) {
+                                    drawFreeStroke(this, hl, size.width, y)
+                                } else {
+                                    drawRect(hl, Offset(2.dp.toPx(), y - 8.dp.toPx()), Size(size.width - 4.dp.toPx(), 16.dp.toPx()))
+                                    drawLine(Color(0xFF131A15), Offset(8.dp.toPx(), y), Offset(size.width - 8.dp.toPx(), y), strokeWidth = 3.dp.toPx())
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "Livre: à mão, para páginas escaneadas e figuras.",
+                    style = MaterialTheme.typography.bodySmall, color = c.muted,
+                    modifier = Modifier.padding(start = 4.dp, top = 2.dp).width(232.dp),
+                )
+            }
             Tool.UNDERLINE -> {
                 OptionsTitle("Sublinhado")
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -307,4 +331,16 @@ private fun RoundIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, des
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, description, tint = if (enabled) c.text else c.muted, modifier = Modifier.size(20.dp)) }
+}
+
+/** Traço largo e translúcido em onda (prévia do marca-texto livre). */
+private fun drawFreeStroke(scope: androidx.compose.ui.graphics.drawscope.DrawScope, color: Color, w: Float, y: Float) = with(scope) {
+    val p = Path().apply {
+        moveTo(6.dp.toPx(), y + 3.dp.toPx())
+        cubicTo(w * 0.3f, y - 9.dp.toPx(), w * 0.6f, y + 9.dp.toPx(), w - 6.dp.toPx(), y - 3.dp.toPx())
+    }
+    drawPath(
+        p, color.copy(alpha = 0.6f),
+        style = androidx.compose.ui.graphics.drawscope.Stroke(12.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round),
+    )
 }
