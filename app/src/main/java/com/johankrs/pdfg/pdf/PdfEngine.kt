@@ -60,7 +60,7 @@ enum class ShapeKind { RECT, CIRCLE, ARROW }
  * dedicada ([dispatcher]); isso evita os problemas clássicos de concorrência
  * com bibliotecas nativas e é a base da estabilidade do app.
  */
-class PdfEngine private constructor(private val doc: PDFDocument, private val workFile: File) {
+class PdfEngine private constructor(private var doc: PDFDocument, private val workFile: File) {
 
     companion object {
         val dispatcher = Executors.newSingleThreadExecutor { r ->
@@ -364,6 +364,11 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
      * Preferimos o salvamento incremental (só acrescenta as mudanças no fim do
      * arquivo): é muito mais rápido em PDFs grandes. Se o arquivo não permitir,
      * gravamos a versão completa num temporário e trocamos de forma atômica.
+     *
+     * Depois de gravar, o documento é reaberto a partir do arquivo novo. Sem isso,
+     * a gravação incremental seguinte do mesmo documento aberto escreveria por cima
+     * da anterior (o MuPDF parte sempre do tamanho que o arquivo tinha ao abrir) e
+     * as marcações gravadas antes se perderiam. Por isso o desfazer recomeça após salvar.
      * Retorna o arquivo atualizado.
      */
     private var fullSavesOnly = false
@@ -378,10 +383,31 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
             doc.save(tmp.absolutePath, "")
             // O documento aberto continua lendo o arquivo antigo (mesmo inode) normalmente.
             if (!tmp.renameTo(workFile)) throw IOException("Falha ao substituir a cópia de trabalho")
-            // O arquivo em disco agora é outro: daqui em diante só gravações completas.
-            fullSavesOnly = true
         }
+        reloadFromWorkFile()
         workFile
+    }
+
+    /** Troca o documento aberto pelo que acabou de ser gravado (ver [saveWork]). */
+    private fun reloadFromWorkFile() {
+        val fresh = try {
+            Document.openDocument(workFile.absolutePath) as? PDFDocument
+        } catch (t: Throwable) {
+            null
+        }
+        if (fresh == null || runCatching { fresh.needsPassword() }.getOrDefault(true)) {
+            runCatching { fresh?.destroy() }
+            // Não deu para reabrir: seguimos com o documento antigo, que tem tudo na memória,
+            // mas daqui em diante só com gravações completas (nunca incrementais sobre ele).
+            fullSavesOnly = true
+            return
+        }
+        dropCaches()
+        val old = doc
+        fresh.enableJournal()
+        doc = fresh
+        fullSavesOnly = false
+        runCatching { old.destroy() }
     }
 
     /** Fecha o documento. Depois disso, qualquer chamada falha com erro (nunca um crash nativo). */

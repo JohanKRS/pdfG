@@ -524,6 +524,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 dirty = false
                 needsSaveAs = false
+                // O documento é reaberto depois de gravar: o histórico de desfazer recomeça.
+                refreshHistory()
                 lastSavedAt = System.currentTimeMillis()
                 CrashLog.note("Salvo (${if (auto) "automático" else "manual"}) em ${lastSavedAt - t0} ms")
                 if (!auto) messages.trySend("Salvo.")

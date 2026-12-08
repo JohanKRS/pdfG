@@ -9,6 +9,16 @@
   salvas neles não são afetados. Recentes, marcadores e ajustes voltam com "Restaurar backup",
   se o backup estava ligado.
 
+### Correção importante: marcações que sumiam ao salvar de novo
+- Até a 0.3.0, quando o mesmo PDF era salvo mais de uma vez sem ser fechado (o salvamento
+  automático faz isso a cada poucos minutos), cada gravação apagava a anterior no arquivo:
+  marcações feitas antes podiam sumir e páginas inseridas podiam desaparecer.
+  Agora cada gravação guarda tudo o que foi feito.
+- Por causa disso, depois de salvar o "Desfazer" recomeça do zero. Uma marcação já salva
+  continua podendo ser apagada: toque nela com "Selecionar" e use "Apagar".
+- O backup .zip das versões anteriores podia sair corrompido e não restaurar.
+  Depois de atualizar, faça um backup novo em Ajustes → Backup → "Fazer backup agora".
+
 ### Novo: layout para tablet em pé
 - Com o tablet em pé, as ferramentas ficam numa barra embaixo e a página usa a largura toda.
 - A busca e os marcadores abrem numa folha que sobe de baixo, com abas e setas de anterior/próximo.

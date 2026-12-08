@@ -32,7 +32,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
-import java.util.zip.Deflater
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -191,37 +191,50 @@ object Backup {
     }
 
     private suspend fun writeZip(out: OutputStream, docs: List<Snapshot>, dataJson: String) {
+        // Nada de trocar o nível de compressão entre as entradas (setLevel): no Android isso
+        // gerava dados corrompidos ("invalid block type") e o backup não podia ser restaurado.
         ZipOutputStream(out.buffered(1 shl 20)).use { zip ->
             val manifest = BackupManifest(createdAt = System.currentTimeMillis(), items = docs.map { it.item })
-            zip.setLevel(Deflater.DEFAULT_COMPRESSION)
             zip.putNextEntry(ZipEntry(MANIFEST))
             zip.write(AppStore.json.encodeToString(BackupManifest.serializer(), manifest).toByteArray())
             zip.closeEntry()
             zip.putNextEntry(ZipEntry(DATA))
             zip.write(dataJson.toByteArray())
             zip.closeEntry()
-            // PDFs já são comprimidos: guardar sem recomprimir é muito mais rápido.
-            zip.setLevel(Deflater.NO_COMPRESSION)
+            // PDFs já são comprimidos: vão guardados sem compressão (STORED), o que é bem mais rápido.
             for (d in docs) {
-                // Abre com a trava (nunca no meio de uma gravação) e copia exatamente o tamanho medido:
-                // gravações incrementais só acrescentam no fim do arquivo.
+                // Abre com a trava (nunca no meio de uma gravação) e lê exatamente o tamanho medido:
+                // as gravações seguintes só acrescentam no fim do arquivo ou trocam o arquivo inteiro
+                // (e este que está aberto continua o mesmo).
                 val input = DocFiles.lock(d.item.uri).withLock { FileInputStream(d.file) }
                 input.use {
-                    zip.putNextEntry(ZipEntry(d.item.entry))
-                    copyExactly(it, zip, d.length)
+                    // O ZIP sem compressão precisa do CRC antes dos dados: uma passada para calcular...
+                    val sum = CRC32()
+                    readExactly(it, d.length) { buf, n -> sum.update(buf, 0, n) }
+                    it.channel.position(0)
+                    zip.putNextEntry(
+                        ZipEntry(d.item.entry).apply {
+                            method = ZipEntry.STORED
+                            size = d.length
+                            compressedSize = d.length
+                            crc = sum.value
+                        },
+                    )
+                    // ...e outra para copiar (o ZipOutputStream confere o CRC e o tamanho no fim).
+                    readExactly(it, d.length) { buf, n -> zip.write(buf, 0, n) }
                     zip.closeEntry()
                 }
             }
         }
     }
 
-    private fun copyExactly(input: InputStream, out: OutputStream, length: Long) {
+    private inline fun readExactly(input: InputStream, length: Long, sink: (ByteArray, Int) -> Unit) {
         val buf = ByteArray(1 shl 20)
         var left = length
         while (left > 0) {
             val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
             if (n < 0) throw IOException("Arquivo terminou antes do esperado")
-            out.write(buf, 0, n)
+            sink(buf, n)
             left -= n
         }
     }
