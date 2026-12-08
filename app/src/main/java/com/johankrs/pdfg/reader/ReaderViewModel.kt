@@ -17,6 +17,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.johankrs.pdfg.PdfgApp
 import com.johankrs.pdfg.data.AppStore
+import com.johankrs.pdfg.data.DocFiles
 import com.johankrs.pdfg.pdf.MarkupKind
 import com.johankrs.pdfg.pdf.PageGeom
 import com.johankrs.pdfg.pdf.PdfEngine
@@ -37,7 +38,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
-import java.security.MessageDigest
 
 enum class Tool(val label: String) {
     SELECT("Selecionar"),
@@ -176,10 +176,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         return u.lastPathSegment?.substringAfterLast('/') ?: "documento.pdf"
     }
 
-    private fun docKey(): String {
-        val md = MessageDigest.getInstance("SHA-1").digest(uri.toString().toByteArray())
-        return md.joinToString("") { "%02x".format(it) }.take(16)
-    }
+    private fun docKey(): String = DocFiles.key(uri.toString())
 
     /** Tamanho + data de modificação do original, para saber se a cópia de trabalho ainda vale. */
     private fun originalStamp(u: Uri): String? = runCatching {
@@ -194,9 +191,9 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         }
     }.getOrNull()
 
-    private fun workDir() = File(getApplication<Application>().filesDir, "work").apply { mkdirs() }
-    private fun workFile() = File(workDir(), "${docKey()}.pdf")
-    private fun stampFile() = File(workDir(), "${docKey()}.stamp")
+    private fun workDir() = DocFiles.workDir(getApplication())
+    private fun workFile() = DocFiles.workFile(getApplication(), uri.toString())
+    private fun stampFile() = DocFiles.stampFile(getApplication(), uri.toString())
 
     /**
      * O MuPDF trabalha sobre uma cópia local do arquivo. Assim, gravar no
@@ -465,7 +462,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             if (target == null && !dirty && auto) return@withLock true
             saving = true
             try {
-                val work = e.saveWork()
+                // A trava impede o backup de ler o arquivo no meio desta gravação.
+                val work = DocFiles.lock(uri.toString()).withLock { e.saveWork() }
                 val dest = target ?: uri
                 withContext(Dispatchers.IO) { writeTo(dest, work) }
                 if (target != null) {

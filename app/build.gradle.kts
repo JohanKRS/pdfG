@@ -15,6 +15,7 @@ android {
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
         versionName = System.getenv("VERSION_NAME") ?: "dev"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // Chave fixa do projeto: assim cada APK novo instala por cima do anterior
@@ -32,6 +33,8 @@ android {
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("pdfg")
+            // Tablets Android usam ARM; tirar x86 deixa o APK bem menor.
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         }
         debug {
             signingConfig = signingConfigs.getByName("pdfg")
@@ -70,4 +73,8 @@ dependencies {
 
     // Motor de PDF: renderização, busca de texto e anotações padrão do PDF.
     implementation("com.artifex.mupdf:fitz:1.28.5")
+
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
 }

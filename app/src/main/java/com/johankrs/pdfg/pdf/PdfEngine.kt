@@ -299,6 +299,14 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
         f.delete("LastChar")
     }
 
+    /** Fonte usada na aparência de uma anotação de texto (para testes automáticos). */
+    suspend fun freeTextFont(i: Int, index: Int): String? = withContext(dispatcher) {
+        val a = page(i).annotations?.getOrNull(index) ?: return@withContext null
+        runCatching {
+            a.getObject().get("AP").get("N").get("Resources").get("Font").get("Helv").get("BaseFont").asName()
+        }.getOrNull()
+    }
+
     suspend fun insertBlankPage(after: Int) = withContext(dispatcher) {
         val n = doc.countPages()
         val ref = if (n > 0) page(after.coerceIn(0, n - 1)).bounds else Rect(0f, 0f, 595f, 842f)
@@ -332,7 +340,7 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
     private var fullSavesOnly = false
 
     suspend fun saveWork(): File = withContext(dispatcher) {
-        val incremental = !fullSavesOnly && runCatching { doc.canBeSavedIncrementally() }.getOrDefault(false)
+        val incremental = !fullSavesOnly && workFile.exists() && runCatching { doc.canBeSavedIncrementally() }.getOrDefault(false)
         if (incremental) {
             doc.save(workFile.absolutePath, "incremental")
         } else {
