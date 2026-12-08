@@ -56,7 +56,7 @@ class PdfEngineTest {
     }
 
     @Test
-    fun fullEditingCycle() = runBlocking {
+    fun fullEditingCycle(): Unit = runBlocking {
         val f = samplePdf("ciclo.pdf", 3)
         val e = PdfEngine.open(f)
         val geoms = e.pageGeoms()
@@ -129,7 +129,7 @@ class PdfEngineTest {
     }
 
     @Test
-    fun largeDocumentOpensAndSearchesQuickly() = runBlocking {
+    fun largeDocumentOpensAndSearchesQuickly(): Unit = runBlocking {
         val f = samplePdf("grande.pdf", 600)
         val t0 = System.currentTimeMillis()
         val e = PdfEngine.open(f)

@@ -385,7 +385,7 @@ class PdfEngine private constructor(private val doc: PDFDocument, private val wo
     }
 
     /** Fecha o documento. Depois disso, qualquer chamada falha com erro (nunca um crash nativo). */
-    suspend fun close() = withContext(dispatcher) {
+    suspend fun close(): Unit = withContext(dispatcher) {
         if (closed) return@withContext
         closed = true
         dropCaches()

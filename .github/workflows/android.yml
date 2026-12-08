@@ -150,7 +150,7 @@ jobs:
             cat test.log smoke-build.log capturas.log 2>/dev/null | grep -E '^e: |FAILED|What went wrong|Exception|AssertionError|Missing class|ERROR:|AVISO|fechou com erro|FATAL' | head -60 || true
             [ -f crash.txt ] && head -60 crash.txt
             for f in app/build/outputs/androidTest-results/connected/*/*.xml app/build/outputs/androidTest-results/connected/*.xml; do
-              [ -f "$f" ] && grep -A3 '<failure' "$f" | head -40
+              [ -f "$f" ] && grep -A15 '<failure' "$f" | head -80
             done
           } > failures.txt 2>/dev/null || true
           if [ -s failures.txt ]; then

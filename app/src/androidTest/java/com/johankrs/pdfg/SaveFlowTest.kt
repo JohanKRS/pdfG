@@ -53,7 +53,7 @@ class SaveFlowTest {
     }
 
     @Test
-    fun annotateSaveAndReopenOriginal() = runBlocking {
+    fun annotateSaveAndReopenOriginal(): Unit = runBlocking {
         val original = File(app.getExternalFilesDir(null) ?: app.filesDir, "original.pdf")
         samplePdf(original, 2)
         val sizeBefore = original.length()
@@ -82,7 +82,7 @@ class SaveFlowTest {
     }
 
     @Test
-    fun backupZipContainsEditedPdf() = runBlocking {
+    fun backupZipContainsEditedPdf(): Unit = runBlocking {
         val dir = app.getExternalFilesDir(null) ?: app.filesDir
         val original = File(dir, "para-backup.pdf")
         samplePdf(original, 1)
