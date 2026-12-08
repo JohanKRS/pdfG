@@ -91,16 +91,23 @@ object AppIconSwitcher {
 /** Seção "Ícone do app" para a tela de Configurações. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AppIconSection(modifier: Modifier = Modifier) {
+fun AppIconSection(modifier: Modifier = Modifier, showHeader: Boolean = true) {
     val ctx = LocalContext.current
     var current by remember { mutableStateOf(AppIconSwitcher.current(ctx)) }
     Column(modifier.fillMaxWidth()) {
-        Text("Ícone do app", style = MaterialTheme.typography.titleLarge, color = Pd.c.text)
-        Text(
-            "Escolha a cor do ícone na tela inicial. A troca pode levar alguns segundos para aparecer.",
-            style = MaterialTheme.typography.bodyMedium, color = Pd.c.muted,
-            modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
-        )
+        if (showHeader) {
+            Text("Ícone do app", style = MaterialTheme.typography.titleLarge, color = Pd.c.text)
+            Text(
+                "Escolha a cor do ícone na tela inicial. A troca pode levar alguns segundos para aparecer.",
+                style = MaterialTheme.typography.bodyMedium, color = Pd.c.muted,
+                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+            )
+        } else {
+            Text(
+                "Ícone do app", style = MaterialTheme.typography.labelMedium, color = Pd.c.text,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AppIcon.entries.forEach { icon ->
                 val selected = icon == current

@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,6 +86,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.util.Locale
+
+/** Larguras do layout: tablet deitado, tablet em pé e celular. */
+private enum class LibSize { WIDE, MEDIUM, NARROW }
 
 private enum class LibTab(val label: String) { RECENTES("Recentes"), MARCADORES("Marcadores"), AJUSTES("Ajustes") }
 
@@ -114,10 +118,15 @@ fun LibraryScreen(onOpen: (String) -> Unit, onOpenSettings: () -> Unit) {
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(c.background).statusBarsPadding().navigationBarsPadding()) {
-        val wide = maxWidth >= 720.dp
+        val size = when {
+            maxWidth >= 1000.dp -> LibSize.WIDE
+            maxWidth >= 600.dp -> LibSize.MEDIUM
+            else -> LibSize.NARROW
+        }
+        val wide = size == LibSize.WIDE
         Column(
             Modifier.align(Alignment.TopCenter).widthIn(max = 1100.dp).fillMaxWidth()
-                .padding(horizontal = if (wide) 32.dp else 16.dp),
+                .padding(horizontal = if (size == LibSize.NARROW) 16.dp else 28.dp),
         ) {
             // Cabeçalho: marca, abas, busca e "Abrir PDF"
             Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -144,7 +153,7 @@ fun LibraryScreen(onOpen: (String) -> Unit, onOpenSettings: () -> Unit) {
             }
             when (tab) {
                 LibTab.MARCADORES -> BookmarksTab(query, onOpen)
-                else -> RecentsTab(data.recents, query, wide, onOpen, onOpenFile = { picker.launch(arrayOf("application/pdf")) })
+                else -> RecentsTab(data.recents, query, size, onOpen, onOpenFile = { picker.launch(arrayOf("application/pdf")) })
             }
         }
     }
@@ -190,7 +199,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit) {
 }
 
 @Composable
-private fun RecentsTab(recents: List<RecentDoc>, query: String, wide: Boolean, onOpen: (String) -> Unit, onOpenFile: () -> Unit) {
+private fun RecentsTab(recents: List<RecentDoc>, query: String, size: LibSize, onOpen: (String) -> Unit, onOpenFile: () -> Unit) {
     val ctx = LocalContext.current
     val c = Pd.c
     val list = if (query.isBlank()) recents else recents.filter { it.name.contains(query, ignoreCase = true) }
@@ -212,7 +221,7 @@ private fun RecentsTab(recents: List<RecentDoc>, query: String, wide: Boolean, o
 
     LazyColumn(contentPadding = PaddingValues(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (query.isBlank()) {
-            item(key = "hero") { ContinueCard(recents.first(), wide) { onOpen(recents.first().uri) } }
+            item(key = "hero") { ContinueCard(recents.first(), size) { onOpen(recents.first().uri) } }
         }
         item(key = "header") {
             Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
@@ -223,7 +232,7 @@ private fun RecentsTab(recents: List<RecentDoc>, query: String, wide: Boolean, o
                 )
             }
         }
-        itemsIndexed(list, key = { _, r -> r.uri }) { i, r -> RecentRow(r, i, wide) { onOpen(r.uri) } }
+        itemsIndexed(list, key = { _, r -> r.uri }) { i, r -> RecentRow(r, i, size) { onOpen(r.uri) } }
     }
 }
 
@@ -236,7 +245,7 @@ private fun progressOf(r: RecentDoc): Float =
     if (r.pageCount <= 0) 0f else ((r.lastPage + 1).toFloat() / r.pageCount).coerceIn(0f, 1f)
 
 @Composable
-private fun ContinueCard(r: RecentDoc, wide: Boolean, onContinue: () -> Unit) {
+private fun ContinueCard(r: RecentDoc, size: LibSize, onContinue: () -> Unit) {
     val ctx = LocalContext.current
     val c = Pd.c
     val thumbVersion by DocFiles.thumbsVersion.collectAsState()
@@ -249,16 +258,26 @@ private fun ContinueCard(r: RecentDoc, wide: Boolean, onContinue: () -> Unit) {
         }
     }
     val pct = progressOf(r)
+    val wide = size == LibSize.WIDE
+    val thumbnail: @Composable () -> Unit = {
+        Box(
+            Modifier.rotate(-6f).size(width = 76.dp, height = 96.dp)
+                .shadow(6.dp, RoundedCornerShape(6.dp)).clip(RoundedCornerShape(6.dp)).background(Color.White),
+        ) {
+            thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
+    }
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(c.surface).clickable(onClick = onContinue),
     ) {
-        if (!c.dark && wide) Leaves(Modifier.align(Alignment.CenterEnd).size(width = 180.dp, height = 150.dp))
+        if (!c.dark && size != LibSize.NARROW) Leaves(Modifier.align(Alignment.CenterEnd).size(width = 180.dp, height = 150.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 22.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("CONTINUAR LENDO", style = MaterialTheme.typography.labelMedium, color = c.primaryText, letterSpacing = 0.6.sp)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    r.name.removeSuffix(".pdf"), style = if (wide) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium,
+                    r.name.removeSuffix(".pdf"),
+                    style = if (size == LibSize.NARROW) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.displaySmall,
                     color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(12.dp))
@@ -272,17 +291,18 @@ private fun ContinueCard(r: RecentDoc, wide: Boolean, onContinue: () -> Unit) {
                         Text("${(pct * 100).toInt()}%", style = MaterialTheme.typography.titleMedium, color = c.primaryText)
                     }
                 }
+                if (!wide) {
+                    Spacer(Modifier.height(16.dp))
+                    PdButton("Continuar", onClick = onContinue, style = PdButtonStyle.INVERSE, trailing = Icons.AutoMirrored.Filled.ArrowForward, height = 48.dp)
+                }
             }
             if (wide) {
                 Spacer(Modifier.width(20.dp))
                 PdButton("Continuar", onClick = onContinue, style = PdButtonStyle.INVERSE, trailing = Icons.AutoMirrored.Filled.ArrowForward, height = 52.dp)
+            }
+            if (size != LibSize.NARROW) {
                 Spacer(Modifier.width(24.dp))
-                Box(
-                    Modifier.rotate(-6f).size(width = 76.dp, height = 96.dp)
-                        .shadow(6.dp, RoundedCornerShape(6.dp)).clip(RoundedCornerShape(6.dp)).background(Color.White),
-                ) {
-                    thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                }
+                thumbnail()
             }
         }
     }
@@ -313,10 +333,11 @@ private fun Leaves(modifier: Modifier) {
 }
 
 @Composable
-private fun RecentRow(r: RecentDoc, index: Int, wide: Boolean, onClick: () -> Unit) {
+private fun RecentRow(r: RecentDoc, index: Int, size: LibSize, onClick: () -> Unit) {
     val c = Pd.c
     var menu by remember { mutableStateOf(false) }
     val pct = progressOf(r)
+    val wide = size == LibSize.WIDE
     Box {
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surface)
@@ -332,10 +353,16 @@ private fun RecentRow(r: RecentDoc, index: Int, wide: Boolean, onClick: () -> Un
             if (wide) {
                 Text(meta(r), style = MaterialTheme.typography.bodyMedium, color = c.muted, maxLines = 1)
                 Spacer(Modifier.width(24.dp))
+            }
+            if (size != LibSize.NARROW) {
+                Spacer(Modifier.width(12.dp))
                 PdProgress(pct, Modifier.width(52.dp), height = 5.dp)
                 Spacer(Modifier.width(12.dp))
-                Text("${(pct * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, color = c.text, modifier = Modifier.width(44.dp))
             }
+            Text(
+                "${(pct * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, color = c.text,
+                modifier = Modifier.width(44.dp), textAlign = TextAlign.End,
+            )
             Icon(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight, "Mais opções", tint = c.text,
                 modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).clickable { menu = true },

@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""
+Teste de uso do APK de release (otimizado pelo R8) no emulador, com capturas de tela.
+
+1. Gera PDFs de exemplo com conteúdo de estudo da PRF (e anotações) usando PyMuPDF.
+2. Instala o APK e abre os PDFs como uma pessoa faria (intent VIEW), navegando
+   pelo leitor, pela busca, pela biblioteca e pelos ajustes.
+3. Tira capturas em tablet deitado, tablet em pé e celular, nos temas escuro e claro.
+4. Falha (exit 1) se o app fechar com erro em qualquer momento: isso barra a release.
+
+Uso: capturas.py <apk> <pasta-de-saida>
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
+
+import pymupdf as fitz  # PyMuPDF
+
+PKG = "com.johankrs.pdfg"
+ACTIVITY = f"{PKG}/.MainActivity"
+REMOTE_DIR = f"/storage/emulated/0/Android/data/{PKG}/files"
+
+SCREENS = [
+    ("tablet-deitado", "2560x1600", 320),
+    ("tablet-em-pe", "1600x2560", 320),
+    ("celular", "1080x2400", 420),
+]
+
+warnings = []
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def warn(msg):
+    warnings.append(msg)
+    log(f"AVISO: {msg}")
+
+
+def adb(*args, timeout=60):
+    r = subprocess.run(["adb", *args], capture_output=True, text=True, timeout=timeout)
+    return r.stdout + r.stderr
+
+
+def sh(cmd, timeout=60):
+    return adb("shell", cmd, timeout=timeout)
+
+
+# ---------------------------------------------------------------- PDFs de exemplo
+
+SECTIONS = [
+    ("Tacógrafo na abordagem", [
+        "O tacógrafo, chamado no CTB de registrador instantâneo inalterável de velocidade e tempo, é a principal "
+        "prova para conferir a velocidade e a jornada do condutor de veículo de carga.",
+        "Art. 105. São equipamentos obrigatórios dos veículos, entre outros a serem estabelecidos pelo CONTRAN: "
+        "(...) II - para os veículos de transporte e de condução escolar, os de transporte de passageiros com mais "
+        "de dez lugares e os de carga com peso bruto total superior a quatro mil, quinhentos e trinta e seis "
+        "quilogramas, equipamento registrador instantâneo inalterável de velocidade e tempo.",
+        "Vale para qualquer caminhão. Na abordagem, o policial verifica se o equipamento está presente, "
+        "funcionando e com a verificação do Inmetro em dia, e analisa o registro das últimas 24 horas para "
+        "checar excesso de velocidade e o respeito ao tempo de direção do art. 67-C.",
+        "Se o equipamento obrigatório estiver ausente, ineficiente ou inoperante, a conduta se enquadra no "
+        "art. 230, IX, com retenção do veículo para regularização.",
+    ]),
+    ("Excesso de peso", [
+        "A pesagem confere o peso bruto total e o peso por eixo. A tolerância é definida pelo CONTRAN e o "
+        "excesso gera multa proporcional ao peso excedente, além da retenção até o transbordo.",
+        "O policial confere a nota fiscal e o manifesto da carga, e compara com a capacidade indicada no CRLV. "
+        "Na prova, separe bem a penalidade (a multa) da medida administrativa (retenção e transbordo).",
+    ]),
+    ("Transbordo da carga", [
+        "Quando o excesso de peso passa da tolerância, o veículo só segue viagem depois do remanejamento ou "
+        "transbordo da carga excedente, por conta do transportador.",
+        "A liberação fica registrada no auto de infração e o veículo é pesado de novo antes de seguir.",
+    ]),
+    ("Tempo de direção", [
+        "O motorista profissional não pode dirigir por mais de cinco horas e meia ininterruptas na condução de "
+        "veículo de carga, e deve descansar 30 minutos a cada seis horas.",
+        "O descanso pode ser fracionado. O tempo de direção é conferido no tacógrafo e no diário de bordo, "
+        "e a velocidade registrada também entra na análise.",
+    ]),
+    ("Produtos perigosos", [
+        "O transporte de produtos perigosos exige rótulos de risco, painéis de segurança, ficha de emergência "
+        "e condutor com curso específico (MOPP).",
+        "Na abordagem, a guarnição mantém distância segura e confere a documentação antes de qualquer outra ação.",
+    ]),
+    ("Questões comentadas", [
+        "Questão 12: o tacógrafo é obrigatório para veículo de carga com PBT acima de 4.536 kg. Certo.",
+        "Questão 13: a ausência de tacógrafo gera apenas advertência por escrito. Errado: a conduta é infração "
+        "com retenção do veículo, e o excesso de velocidade registrado é autuado à parte.",
+    ]),
+]
+
+
+def write_pages(doc, sections, chapter):
+    for i, (title, paras) in enumerate(sections):
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((72, 62), f"CAPÍTULO {chapter + i // 2} · FISCALIZAÇÃO DE CARGAS", fontname="hebo", fontsize=9)
+        page.insert_text((72, 96), title, fontname="hebo", fontsize=22)
+        y = 122
+        for p in paras:
+            box = fitz.Rect(72, y, 523, 800)
+            rest = page.insert_textbox(box, p, fontname="tiro", fontsize=11.5, lineheight=1.45)
+            if rest < 0:
+                break
+            y += (box.height - rest) + 10
+        page.insert_text((290, 812), str(doc.page_count), fontname="tiro", fontsize=9)
+
+
+def make_pdf(path, chapters, annotate=False):
+    doc = fitz.open()
+    for ch in range(chapters):
+        write_pages(doc, SECTIONS, 9 + ch * 3)
+    if annotate:
+        page = doc[0]
+
+        def mark(text, kind, color):
+            quads = page.search_for(text, quads=True)
+            if not quads:
+                return
+            q = quads[:1]
+            a = {"hl": page.add_highlight_annot, "ul": page.add_underline_annot, "st": page.add_strikeout_annot}[kind](q)
+            a.set_colors(stroke=color)
+            a.update()
+
+        mark("tacógrafo", "hl", (1, 0.84, 0.04))
+        mark("jornada do condutor", "ul", (0.9, 0.22, 0.21))
+        mark("peso bruto total", "hl", (0.36, 0.88, 0.54))
+        mark("Vale para qualquer caminhão.", "st", (0.13, 0.13, 0.13))
+        top = page.search_for("Art. 105")
+        bottom = page.search_for("velocidade e tempo.")
+        if top and bottom:
+            r = page.add_rect_annot(fitz.Rect(64, top[0].y0 - 8, 531, bottom[-1].y1 + 8))
+            r.set_colors(stroke=(1, 0.35, 0.12))
+            r.set_border(width=2)
+            r.update()
+        end = page.search_for("regularização")
+        y = (end[-1].y1 if end else 420) + 34
+        ft = page.add_freetext_annot(fitz.Rect(72, y, 330, y + 26), "PBT acima de 4.536 kg = tacógrafo!",
+                                     fontsize=12, fontname="Helv", text_color=(0.1, 0.1, 0.1))
+        ft.update()
+        ln = page.add_line_annot(fitz.Point(340, y + 13), fitz.Point(430, y - 18))
+        ln.set_line_ends(fitz.PDF_ANNOT_LE_NONE, fitz.PDF_ANNOT_LE_OPEN_ARROW)
+        ln.set_colors(stroke=(0.1, 0.1, 0.1))
+        ln.set_border(width=2)
+        ln.update()
+        ink = page.add_ink_annot([[(380 + k * 3, y + 52 + 6 * __import__("math").sin(k / 3)) for k in range(40)]])
+        ink.set_colors(stroke=(0.12, 0.53, 0.9))
+        ink.set_border(width=2)
+        ink.update()
+    doc.save(path)
+    doc.close()
+
+
+# ---------------------------------------------------------------- Interface
+
+def dump():
+    for _ in range(5):
+        out = sh("uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1; cat /data/local/tmp/ui.xml")
+        i = out.find("<?xml")
+        if i < 0:
+            i = out.find("<hierarchy")
+        if i >= 0:
+            try:
+                return ET.fromstring(out[i:].strip())
+            except ET.ParseError:
+                pass
+        time.sleep(1)
+    return None
+
+
+def find(pred):
+    root = dump()
+    if root is None:
+        return None
+    for n in root.iter("node"):
+        if pred(n):
+            return n
+    return None
+
+
+def desc(d):
+    return lambda n: n.get("content-desc") == d
+
+
+def text(t):
+    return lambda n: n.get("text") == t
+
+
+def cls(c):
+    return lambda n: n.get("class") == c
+
+
+def wait_for(pred, timeout=20):
+    end = time.time() + timeout
+    while time.time() < end:
+        n = find(pred)
+        if n is not None:
+            return n
+        time.sleep(1)
+    return None
+
+
+def tap(n):
+    x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", n.get("bounds")))
+    sh(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+
+
+def tap_if(pred, what):
+    n = find(pred)
+    if n is None:
+        warn(f"não achei {what}")
+        return False
+    tap(n)
+    return True
+
+
+def back():
+    sh("input keyevent 4")
+    time.sleep(1.2)
+
+
+def keyboard_shown():
+    return "mInputShown=true" in sh("dumpsys input_method")
+
+
+def shot(out_dir, name):
+    path = os.path.join(out_dir, f"{name}.png")
+    with open(path, "wb") as f:
+        subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=f, timeout=60)
+    log(f"captura: {name}")
+
+
+def open_pdf(name):
+    uri = "file://" + REMOTE_DIR + "/" + urllib.parse.quote(name)
+    sh(f"am start -W -a android.intent.action.VIEW -t application/pdf -d '{uri}' -f 0x10008000 -n {ACTIVITY}")
+
+
+def check_alive(step):
+    crash = adb("logcat", "-d", "-b", "crash")
+    if PKG in crash:
+        log("=== O APP FECHOU COM ERRO ===")
+        log(crash[-6000:])
+        with open("crash.txt", "w") as f:
+            f.write(crash[-6000:])
+        raise SystemExit(f"O app fechou com erro durante: {step}")
+
+
+# ---------------------------------------------------------------- Roteiro
+
+def main():
+    apk, out_dir = sys.argv[1], sys.argv[2]
+    os.makedirs(out_dir, exist_ok=True)
+    tmp = "amostras"
+    os.makedirs(tmp, exist_ok=True)
+    docs = {
+        "CTB Anotado para a PRF.pdf": (2, True),
+        "Resoluções do CONTRAN (compilado).pdf": (6, False),
+        "Fiscalização de cargas.pdf": (3, False),
+    }
+    for name, (chapters, annotate) in docs.items():
+        make_pdf(os.path.join(tmp, name), chapters, annotate)
+
+    adb("uninstall", PKG)
+    log(adb("install", "-r", apk, timeout=300))
+    adb("logcat", "-b", "crash", "-c")
+    sh(f"mkdir -p '{REMOTE_DIR}'")
+    for name in docs:
+        log(adb("push", os.path.join(tmp, name), f"{REMOTE_DIR}/{name}"))
+    sh("settings put system screen_off_timeout 1800000")
+    sh("input keyevent 224")  # acorda a tela
+    sh("wm dismiss-keyguard")
+
+    # Os outros PDFs entram na lista de recentes; o CTB fica por último (é o "Continuar lendo").
+    for name in ["Resoluções do CONTRAN (compilado).pdf", "Fiscalização de cargas.pdf"]:
+        open_pdf(name)
+        if wait_for(desc("Página 1"), 25) is None:
+            warn(f"o PDF {name} não abriu")
+        time.sleep(2)
+        check_alive(f"abrir {name}")
+        back()
+
+    bookmarked = False
+    try:
+        for theme in ["yes", "no"]:
+            sh(f"cmd uimode night {theme}")
+            theme_name = "escuro" if theme == "yes" else "claro"
+            for screen, size, dpi in SCREENS:
+                tag = f"{screen}-{theme_name}"
+                sh(f"wm size {size}")
+                sh(f"wm density {dpi}")
+                time.sleep(2)
+
+                open_pdf("CTB Anotado para a PRF.pdf")
+                if wait_for(desc("Página 1"), 25) is None:
+                    warn(f"{tag}: a página 1 não apareceu")
+                time.sleep(2.5)
+                if not bookmarked:
+                    bookmarked = tap_if(desc("Marcar página"), "o botão de marcar página")
+                    time.sleep(1)
+                check_alive(f"{tag}: abrir o PDF")
+                shot(out_dir, f"{tag}-1-leitor")
+
+                if tap_if(desc("Procurar"), "o botão de busca"):
+                    time.sleep(1.2)
+                    field = find(cls("android.widget.EditText"))
+                    if field is not None:
+                        tap(field)
+                        time.sleep(0.5)
+                        sh("input text velocidade")
+                        sh("input keyevent 66")
+                        time.sleep(3)
+                        if keyboard_shown():
+                            back()
+                    else:
+                        warn(f"{tag}: campo de busca não encontrado")
+                check_alive(f"{tag}: buscar")
+                shot(out_dir, f"{tag}-2-busca")
+
+                for _ in range(3):
+                    if find(text("Abrir PDF")) is not None:
+                        break
+                    back()
+                if wait_for(text("Abrir PDF"), 10) is None:
+                    warn(f"{tag}: não voltou para a biblioteca")
+                time.sleep(3)
+                check_alive(f"{tag}: voltar para a biblioteca")
+                shot(out_dir, f"{tag}-3-biblioteca")
+
+                if tap_if(text("Ajustes"), "a aba Ajustes"):
+                    time.sleep(2)
+                    check_alive(f"{tag}: abrir os ajustes")
+                    shot(out_dir, f"{tag}-4-ajustes")
+                    back()
+    finally:
+        sh("wm size reset")
+        sh("wm density reset")
+        sh("cmd uimode night no")
+
+    check_alive("final")
+    log(f"Pronto. {len(os.listdir(out_dir))} capturas, {len(warnings)} avisos.")
+    for w in warnings:
+        log(f"  - {w}")
+
+
+if __name__ == "__main__":
+    main()

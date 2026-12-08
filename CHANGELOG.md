@@ -9,6 +9,11 @@
   salvas neles não são afetados. Recentes, marcadores e ajustes voltam com "Restaurar backup",
   se o backup estava ligado.
 
+### Novo: layout para tablet em pé
+- Com o tablet em pé, as ferramentas ficam numa barra embaixo e a página usa a largura toda.
+- A busca e os marcadores abrem numa folha que sobe de baixo, com abas e setas de anterior/próximo.
+- Biblioteca e Ajustes se ajeitam à tela em pé e ao celular. Nos Ajustes, o tema e o ícone ficam juntos em "Aparência".
+
 ### Mais leve e mais rápido
 - O APK de release agora é otimizado pelo R8: tira o código que o app não usa e otimiza o resto.
   O APK fica bem menor e o app carrega muito menos código na memória.

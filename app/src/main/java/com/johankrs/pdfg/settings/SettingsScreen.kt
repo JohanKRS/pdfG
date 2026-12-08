@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -121,14 +123,16 @@ fun SettingsScreen(onBack: () -> Unit) {
     // Surface opaca por cima do leitor: bloqueia toques no documento por baixo.
     Surface(Modifier.fillMaxSize(), color = c.background) {
         BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
-            val wide = maxWidth >= 840.dp
+            // Tablet deitado: 3 colunas. Tablet em pé: cartões empilhados, alguns lado a lado. Celular: 1 coluna.
+            val wide = maxWidth >= 1100.dp
+            val medium = !wide && maxWidth >= 600.dp
             Column(
                 Modifier
                     .align(Alignment.TopCenter)
                     .widthIn(max = 1200.dp)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = if (wide) 28.dp else 16.dp)
+                    .padding(horizontal = if (wide || medium) 28.dp else 16.dp)
                     .navigationBarsPadding()
                     .padding(bottom = 32.dp),
             ) {
@@ -154,22 +158,32 @@ fun SettingsScreen(onBack: () -> Unit) {
                         AppStore.updateSettings { it.copy(stylusOnly = v) }
                     }
                 }
-                val theme: @Composable () -> Unit = { ThemeCard(s) }
+                val appearance: @Composable () -> Unit = { AppearanceCard(s) }
                 val colors: @Composable () -> Unit = { ColorsCard(s) { addColorFor = it } }
                 val backup: @Composable () -> Unit = { PdCard(Modifier.fillMaxWidth()) { BackupSection() } }
-                val shortcuts: @Composable () -> Unit = { ShortcutsCard(s) { captureFor = it } }
-                val icon: @Composable () -> Unit = { PdCard(Modifier.fillMaxWidth()) { AppIconSection() } }
+                val shortcuts: @Composable () -> Unit = { ShortcutsCard(s, columns = if (medium) 2 else 1) { captureFor = it } }
                 val diag: @Composable () -> Unit = { DiagnosticsCard() }
 
-                if (wide) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        CardColumn(Modifier.weight(1f)) { autosave(); screen(); stylus(); theme() }
+                when {
+                    wide -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        CardColumn(Modifier.weight(1f)) { autosave(); screen(); stylus(); appearance() }
                         CardColumn(Modifier.weight(1f)) { backup(); colors() }
-                        CardColumn(Modifier.weight(1f)) { shortcuts(); icon(); diag() }
+                        CardColumn(Modifier.weight(1f)) { shortcuts(); diag() }
                     }
-                } else {
-                    CardColumn(Modifier.fillMaxWidth()) {
-                        autosave(); screen(); theme(); backup(); colors(); stylus(); shortcuts(); icon(); diag()
+                    medium -> CardColumn(Modifier.fillMaxWidth()) {
+                        Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Box(Modifier.weight(1f).fillMaxHeight()) { autosave() }
+                            Box(Modifier.weight(1f).fillMaxHeight()) { screen() }
+                        }
+                        appearance(); backup()
+                        Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Box(Modifier.weight(1f).fillMaxHeight()) { colors() }
+                            Box(Modifier.weight(1f).fillMaxHeight()) { stylus() }
+                        }
+                        shortcuts(); diag()
+                    }
+                    else -> CardColumn(Modifier.fillMaxWidth()) {
+                        autosave(); screen(); appearance(); backup(); colors(); stylus(); shortcuts(); diag()
                     }
                 }
             }
@@ -209,7 +223,7 @@ private fun CardColumn(modifier: Modifier, content: @Composable ColumnScope.() -
 
 @Composable
 private fun SwitchCard(title: String, text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    PdCard(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).clickable { onChange(!checked) }) {
+    PdCard(Modifier.fillMaxWidth().fillMaxHeight().clip(RoundedCornerShape(22.dp)).clickable { onChange(!checked) }) {
         PdCardHeader(title) { PdSwitch(checked, onChange) }
         PdMuted(text, Modifier.padding(top = 6.dp))
     }
@@ -218,7 +232,7 @@ private fun SwitchCard(title: String, text: String, checked: Boolean, onChange: 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AutosaveCard(s: Settings) {
-    PdCard(Modifier.fillMaxWidth()) {
+    PdCard(Modifier.fillMaxWidth().fillMaxHeight()) {
         PdCardHeader("Salvar sozinho") {
             PdSwitch(s.autosaveEnabled) { v -> AppStore.updateSettings { it.copy(autosaveEnabled = v) } }
         }
@@ -235,23 +249,26 @@ private fun AutosaveCard(s: Settings) {
     }
 }
 
+/** "Aparência": tema (escuro, claro ou igual ao sistema) e cor do ícone do app. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ThemeCard(s: Settings) {
+private fun AppearanceCard(s: Settings) {
     PdCard(Modifier.fillMaxWidth()) {
-        PdCardHeader("Tema")
+        PdCardHeader("Aparência")
         PdMuted("Escuro (Contraste) ou claro com detalhes em verde (Selva).", Modifier.padding(top = 6.dp, bottom = 12.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("dark" to "Escuro", "light" to "Claro (Selva)", "system" to "Igual ao sistema").forEach { (mode, label) ->
+            listOf("dark" to "Escuro", "light" to "Claro", "system" to "Sistema").forEach { (mode, label) ->
                 PdChip(label, selected = s.themeMode == mode, onClick = { AppStore.updateSettings { it.copy(themeMode = mode) } })
             }
         }
+        Spacer(Modifier.height(16.dp))
+        AppIconSection(showHeader = false)
     }
 }
 
 @Composable
 private fun ColorsCard(s: Settings, onAdd: (String) -> Unit) {
-    PdCard(Modifier.fillMaxWidth()) {
+    PdCard(Modifier.fillMaxWidth().fillMaxHeight()) {
         PdCardHeader("Cores fixas")
         PdMuted("Ficam sempre à mão na barra do leitor. Toque no × para tirar.", Modifier.padding(top = 6.dp))
         Text("Marca-texto", style = MaterialTheme.typography.labelMedium, color = Pd.c.text, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
@@ -262,21 +279,29 @@ private fun ColorsCard(s: Settings, onAdd: (String) -> Unit) {
 }
 
 @Composable
-private fun ShortcutsCard(s: Settings, onEdit: (ShortcutAction) -> Unit) {
+private fun ShortcutsCard(s: Settings, columns: Int, onEdit: (ShortcutAction) -> Unit) {
     val c = Pd.c
     PdCard(Modifier.fillMaxWidth()) {
         PdCardHeader("Atalhos")
         PdMuted("Para teclado físico. Toque numa linha para trocar a tecla. Setas, Page Up/Down e espaço sempre rolam.", Modifier.padding(top = 6.dp, bottom = 8.dp))
-        ShortcutAction.entries.forEachIndexed { i, a ->
-            if (i > 0) HorizontalDivider(color = c.track)
-            Row(
-                Modifier.fillMaxWidth().clickable { onEdit(a) }.padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(a.label, style = MaterialTheme.typography.titleSmall, color = c.text, modifier = Modifier.weight(1f))
-                val sc = s.shortcuts[a.name]
-                if (sc == null) Text("—", style = MaterialTheme.typography.labelLarge, color = c.muted)
-                else sc.keyParts().forEach { KeyCap(it) }
+        val all = ShortcutAction.entries
+        val perColumn = (all.size + columns - 1) / columns
+        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            all.chunked(perColumn).forEach { chunk ->
+                Column(Modifier.weight(1f)) {
+                    chunk.forEachIndexed { i, a ->
+                        if (i > 0) HorizontalDivider(color = c.track)
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onEdit(a) }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(a.label, style = MaterialTheme.typography.titleSmall, color = c.text, modifier = Modifier.weight(1f))
+                            val sc = s.shortcuts[a.name]
+                            if (sc == null) Text("—", style = MaterialTheme.typography.labelLarge, color = c.muted)
+                            else sc.keyParts().forEach { KeyCap(it) }
+                        }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(10.dp))

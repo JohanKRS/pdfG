@@ -22,7 +22,7 @@ android {
     // O CI decodifica o segredo num arquivo e passa o caminho e a senha por variáveis.
     val keystoreFile = System.getenv("PEDEFE_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }?.let { file(it) }
     val keystorePassword = System.getenv("PEDEFE_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
-    // Os testes no emulador assinam o APK de release com a chave de debug (a assinatura não muda o código).
+    // O teste de uso no emulador assina o APK de release com a chave de debug (a assinatura não muda o código).
     val debugSigning = project.findProperty("pedefe.debugSigning") == "true"
     signingConfigs {
         if (keystoreFile != null && keystoreFile.exists() && keystorePassword != null) {
@@ -35,22 +35,18 @@ android {
         }
     }
 
-    // Os testes instrumentados rodam sobre o APK de release otimizado (R8), o mesmo que vai para o tablet.
-    testBuildType = "release"
-
     buildTypes {
         release {
             // R8: tira código não usado das bibliotecas e otimiza o resto (APK menor, app mais rápido).
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            testProguardFiles("proguard-test-rules.pro")
             signingConfig = when {
                 debugSigning -> signingConfigs.getByName("debug")
                 else -> signingConfigs.findByName("release")
             }
             // Tablets Android usam ARM; tirar x86 deixa o APK bem menor.
-            // O emulador dos testes é x86_64, então o CI pede essa arquitetura a mais só lá.
+            // O emulador do CI é x86_64, então o teste de uso pede essa arquitetura a mais só lá.
             val extraAbi = (project.findProperty("pedefe.extraAbi") as String?)?.takeIf { it.isNotBlank() }
             ndk { abiFilters += listOfNotNull("arm64-v8a", "armeabi-v7a", extraAbi) }
         }
@@ -92,6 +88,4 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")
-    // Capturas de tela no emulador (navega pelo app como uma pessoa, sem depender do código dele).
-    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }

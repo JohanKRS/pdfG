@@ -23,9 +23,9 @@ class PdfgApp : Application() {
         runCatching { Backup.schedule(this) }
     }
 
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        @Suppress("DEPRECATION")
         if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
             CrashLog.note("Pouca memória no aparelho (nível $level)")
         }

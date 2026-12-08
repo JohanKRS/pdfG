@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,6 +54,8 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PostAdd
 import androidx.compose.material.icons.filled.Save
@@ -95,6 +98,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
@@ -295,7 +299,7 @@ fun ReaderScreen(vm: ReaderViewModel, onBack: () -> Unit, onOpenSettings: () -> 
                     Text(" / ${fmtInt(vm.pages.size)}", style = MaterialTheme.typography.labelLarge, color = c.muted)
                 }
                 Spacer(Modifier.width(10.dp))
-                SaveStatus(vm)
+                SaveStatus(vm, compact = LocalConfiguration.current.screenWidthDp < 600)
                 Spacer(Modifier.width(10.dp))
                 PdCircleButton(Icons.Filled.Search, "Procurar", onClick = { if (panelOpen) closePanel() else openSearch() }, active = panelOpen, size = 36.dp)
                 Spacer(Modifier.width(6.dp))
@@ -338,35 +342,62 @@ fun ReaderScreen(vm: ReaderViewModel, onBack: () -> Unit, onOpenSettings: () -> 
                 }
             }
             LoadState.Ready -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                // Em pé: ferramentas numa barra embaixo e busca/marcadores numa folha que sobe.
+                // Deitado: dock à esquerda e painel à direita.
+                val portrait = maxHeight > maxWidth
                 val wide = maxWidth >= 840.dp
-                Row(Modifier.fillMaxSize().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
-                    Dock(vm)
-                    Spacer(Modifier.width(8.dp))
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                        PagesArea(
-                            vm = vm, listState = listState, hScroll = hScroll, zoom = zoom, settledZoom = settledZoom,
-                            stylusOnly = settings.stylusOnly, onZoom = { zoom = it },
-                            onTextRequest = { p, pt -> textRequest = p to pt },
-                        )
-                        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter)) { d ->
-                            Snackbar(d, containerColor = c.inverse, contentColor = c.onInverse)
-                        }
-                    }
-                    if (panelOpen && wide) {
-                        Spacer(Modifier.width(8.dp))
-                        SidePanel(vm, searchFocus, Modifier.width(300.dp).fillMaxHeight(), onClose = closePanel) { p ->
-                            scope.launch { listState.scrollToItem(p.coerceIn(0, (vm.pages.size - 1).coerceAtLeast(0))) }
-                        }
-                    }
+                val goTo: (Int) -> Unit = { p ->
+                    scope.launch { listState.scrollToItem(p.coerceIn(0, (vm.pages.size - 1).coerceAtLeast(0))) }
                 }
-                if (panelOpen && !wide) {
-                    SidePanel(
-                        vm, searchFocus,
-                        Modifier.align(Alignment.CenterEnd).padding(end = 8.dp, bottom = 8.dp)
-                            .widthIn(max = 300.dp).fillMaxWidth(0.85f).fillMaxHeight()
-                            .shadow(12.dp, RoundedCornerShape(18.dp)),
-                        onClose = closePanel,
-                    ) { p -> scope.launch { listState.scrollToItem(p.coerceIn(0, (vm.pages.size - 1).coerceAtLeast(0))) } }
+                val pagesArea: @Composable () -> Unit = {
+                    PagesArea(
+                        vm = vm, listState = listState, hScroll = hScroll, zoom = zoom, settledZoom = settledZoom,
+                        stylusOnly = settings.stylusOnly, onZoom = { zoom = it },
+                        onTextRequest = { p, pt -> textRequest = p to pt },
+                    )
+                }
+                if (portrait) {
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            pagesArea()
+                            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter)) { d ->
+                                Snackbar(d, containerColor = c.inverse, contentColor = c.onInverse)
+                            }
+                        }
+                        BottomToolbar(vm, Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp))
+                    }
+                    if (panelOpen) {
+                        SearchSheet(
+                            vm, searchFocus,
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                .height(minOf(520.dp, maxHeight * 0.62f)),
+                            onClose = closePanel, onGo = goTo,
+                        )
+                    }
+                } else {
+                    Row(Modifier.fillMaxSize().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
+                        Dock(vm)
+                        Spacer(Modifier.width(8.dp))
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            pagesArea()
+                            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter)) { d ->
+                                Snackbar(d, containerColor = c.inverse, contentColor = c.onInverse)
+                            }
+                        }
+                        if (panelOpen && wide) {
+                            Spacer(Modifier.width(8.dp))
+                            SidePanel(vm, searchFocus, Modifier.width(300.dp).fillMaxHeight(), onClose = closePanel, onGo = goTo)
+                        }
+                    }
+                    if (panelOpen && !wide) {
+                        SidePanel(
+                            vm, searchFocus,
+                            Modifier.align(Alignment.CenterEnd).padding(end = 8.dp, bottom = 8.dp)
+                                .widthIn(max = 300.dp).fillMaxWidth(0.85f).fillMaxHeight()
+                                .shadow(12.dp, RoundedCornerShape(18.dp)),
+                            onClose = closePanel, onGo = goTo,
+                        )
+                    }
                 }
             }
         }
@@ -396,14 +427,14 @@ fun ReaderScreen(vm: ReaderViewModel, onBack: () -> Unit, onOpenSettings: () -> 
 }
 
 @Composable
-private fun SaveStatus(vm: ReaderViewModel) {
+private fun SaveStatus(vm: ReaderViewModel, compact: Boolean) {
     val c = Pd.c
     when {
-        vm.saving -> Text("Salvando…", style = MaterialTheme.typography.labelMedium, color = c.muted)
-        vm.dirty -> Text("• Não salvo", style = MaterialTheme.typography.labelMedium, color = c.muted)
+        vm.saving -> Text(if (compact) "…" else "Salvando…", style = MaterialTheme.typography.labelMedium, color = c.muted)
+        vm.dirty -> Text(if (compact) "•" else "• Não salvo", style = MaterialTheme.typography.labelMedium, color = c.muted)
         else -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Check, null, tint = c.success, modifier = Modifier.size(16.dp))
-            Text(" Salvo", style = MaterialTheme.typography.labelMedium, color = c.success)
+            Icon(Icons.Filled.Check, "Salvo", tint = c.success, modifier = Modifier.size(16.dp))
+            if (!compact) Text(" Salvo", style = MaterialTheme.typography.labelMedium, color = c.success)
         }
     }
 }
@@ -437,8 +468,7 @@ private fun GoToPageDialog(total: Int, onDismiss: () -> Unit, onGo: (Int) -> Uni
     )
 }
 
-/** Painel da direita (300dp): busca e marcadores. */
-@OptIn(ExperimentalFoundationApi::class)
+/** Painel da direita (300dp, tela deitada): busca e marcadores, um sobre o outro. */
 @Composable
 private fun SidePanel(
     vm: ReaderViewModel,
@@ -448,16 +478,11 @@ private fun SidePanel(
     onGo: (Int) -> Unit,
 ) {
     val c = Pd.c
-    val data by AppStore.data.collectAsState()
-    val uri = vm.uri.toString()
-    val marks = data.bookmarks[uri].orEmpty()
+    val marks = rememberMarks(vm)
     var q by remember { mutableStateOf(vm.searchQuery) }
     var renaming by remember { mutableStateOf<Int?>(null) }
-    val resultsState = rememberLazyListState()
-    LaunchedEffect(vm.searchIndex) { if (vm.searchIndex >= 0) runCatching { resultsState.animateScrollToItem(vm.searchIndex) } }
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Buscar
         Column(
             Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.surface).padding(12.dp),
         ) {
@@ -466,57 +491,10 @@ private fun SidePanel(
                 Icon(Icons.Filled.Close, "Fechar", tint = c.muted, modifier = Modifier.size(22.dp).clip(CircleShape).clickable(onClick = onClose))
             }
             Spacer(Modifier.height(8.dp))
-            BasicTextField(
-                value = q, onValueChange = { q = it }, singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = c.text),
-                cursorBrush = SolidColor(c.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = {
-                    if (q == vm.searchQuery && vm.searchHits.isNotEmpty()) vm.nextHit(true) else vm.runSearch(q)
-                }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { KeyRouter.textFieldFocused = it.isFocused },
-                decorationBox = { inner ->
-                    Row(
-                        Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp))
-                            .border(BorderStroke(2.dp, c.primary), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.weight(1f)) {
-                            if (q.isEmpty()) Text("Procurar no PDF", color = c.muted, style = MaterialTheme.typography.bodyLarge)
-                            inner()
-                        }
-                        val total = vm.searchHits.size
-                        if (total > 0 || vm.searching) {
-                            Box(Modifier.clip(RoundedCornerShape(8.dp)).background(c.primary).padding(horizontal = 7.dp, vertical = 2.dp)) {
-                                Text(
-                                    if (total == 0) "…" else "${vm.searchIndex + 1}/$total" + if (vm.searching) "+" else "",
-                                    style = MaterialTheme.typography.labelSmall, color = c.onPrimary,
-                                )
-                            }
-                        }
-                    }
-                },
-            )
+            SearchField(vm, focus, q) { q = it }
             Spacer(Modifier.height(8.dp))
-            LazyColumn(state = resultsState, modifier = Modifier.weight(1f)) {
-                itemsIndexed(vm.searchHits) { i, hit ->
-                    val current = i == vm.searchIndex
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                            .background(if (current) c.currentHit else androidx.compose.ui.graphics.Color.Transparent)
-                            .clickable { vm.searchIndex = i; onGo(hit.page) }
-                            .padding(horizontal = 6.dp, vertical = 8.dp),
-                    ) {
-                        Text(fmtInt(hit.page + 1), style = MaterialTheme.typography.labelMedium, color = c.primaryText, modifier = Modifier.width(40.dp))
-                        Text(
-                            hit.snippet.ifBlank { "Página ${fmtInt(hit.page + 1)}" }, style = MaterialTheme.typography.bodySmall,
-                            color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
+            SearchResults(vm, onGo, Modifier.weight(1f))
         }
-        // Marcadores
         Column(
             Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.surface).padding(12.dp),
         ) {
@@ -525,54 +503,203 @@ private fun SidePanel(
                 Text("${marks.size}", style = MaterialTheme.typography.labelMedium, color = c.muted)
             }
             Spacer(Modifier.height(6.dp))
-            if (marks.isEmpty()) {
-                Text("Toque no marcador do topo (ou Ctrl+B) para marcar a página atual.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+            BookmarkList(vm, marks, onGo, onRename = { renaming = it }, modifier = Modifier.weight(1f))
+        }
+    }
+    renaming?.let { page -> RenameBookmarkDialog(vm, marks, page) { renaming = null } }
+}
+
+/** Folha que sobe de baixo (tela em pé), com as abas Buscar e Marcadores. */
+@Composable
+private fun SearchSheet(
+    vm: ReaderViewModel,
+    focus: FocusRequester,
+    modifier: Modifier,
+    onClose: () -> Unit,
+    onGo: (Int) -> Unit,
+) {
+    val c = Pd.c
+    val marks = rememberMarks(vm)
+    var q by remember { mutableStateOf(vm.searchQuery) }
+    var renaming by remember { mutableStateOf<Int?>(null) }
+    var tab by remember { mutableStateOf(0) }
+
+    Column(
+        modifier
+            .shadow(16.dp, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            .background(c.surface)
+            .padding(horizontal = 14.dp),
+    ) {
+        Box(
+            Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 6.dp)
+                .width(40.dp).height(4.dp).clip(CircleShape).background(c.track),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SheetTab("Buscar", tab == 0) { tab = 0 }
+            Spacer(Modifier.width(18.dp))
+            SheetTab("Marcadores ${marks.size}", tab == 1) { tab = 1 }
+            Spacer(Modifier.weight(1f))
+            PdCircleButton(Icons.Filled.Close, "Fechar", onClick = onClose, size = 32.dp)
+        }
+        Spacer(Modifier.height(10.dp))
+        if (tab == 0) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SearchField(vm, focus, q) { q = it } }
+                Spacer(Modifier.width(8.dp))
+                PdCircleButton(Icons.Filled.KeyboardArrowUp, "Resultado anterior", onClick = { vm.nextHit(false) }, enabled = vm.searchHits.isNotEmpty(), size = 36.dp)
+                Spacer(Modifier.width(6.dp))
+                PdCircleButton(Icons.Filled.KeyboardArrowDown, "Próximo resultado", onClick = { vm.nextHit(true) }, enabled = vm.searchHits.isNotEmpty(), size = 36.dp)
             }
-            LazyColumn(Modifier.weight(1f)) {
-                itemsIndexed(marks, key = { _, b -> b.page }) { _, b ->
-                    var menu by remember { mutableStateOf(false) }
-                    Box {
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                .combinedClickable(onClick = { onGo(b.page) }, onLongClick = { menu = true })
-                                .padding(horizontal = 6.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Filled.Bookmark, null, tint = c.primary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                b.label.ifBlank { "Página ${fmtInt(b.page + 1)}" }, style = MaterialTheme.typography.labelLarge,
-                                color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                            )
-                            Text("p. ${fmtInt(b.page + 1)}", style = MaterialTheme.typography.labelSmall, color = c.muted)
-                        }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Renomear") }, onClick = { menu = false; renaming = b.page })
-                            DropdownMenuItem(text = { Text("Remover") }, onClick = { menu = false; AppStore.toggleBookmark(uri, b.page) })
-                        }
+            Spacer(Modifier.height(8.dp))
+            SearchResults(vm, onGo, Modifier.weight(1f))
+        } else {
+            BookmarkList(vm, marks, onGo, onRename = { renaming = it }, modifier = Modifier.weight(1f))
+        }
+    }
+    renaming?.let { page -> RenameBookmarkDialog(vm, marks, page) { renaming = null } }
+}
+
+@Composable
+private fun SheetTab(text: String, selected: Boolean, onClick: () -> Unit) {
+    val c = Pd.c
+    Column(Modifier.width(IntrinsicSize.Max).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(vertical = 4.dp)) {
+        Text(text, style = MaterialTheme.typography.titleMedium, color = if (selected) c.text else c.muted)
+        Spacer(Modifier.height(4.dp))
+        Box(Modifier.fillMaxWidth().height(3.dp).background(if (selected) c.primary else androidx.compose.ui.graphics.Color.Transparent))
+    }
+}
+
+@Composable
+private fun rememberMarks(vm: ReaderViewModel): List<com.johankrs.pdfg.data.Bookmark> {
+    val data by AppStore.data.collectAsState()
+    return data.bookmarks[vm.uri.toString()].orEmpty()
+}
+
+@Composable
+private fun SearchField(vm: ReaderViewModel, focus: FocusRequester, q: String, onQ: (String) -> Unit) {
+    val c = Pd.c
+    BasicTextField(
+        value = q, onValueChange = onQ, singleLine = true,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = c.text),
+        cursorBrush = SolidColor(c.primary),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = {
+            if (q == vm.searchQuery && vm.searchHits.isNotEmpty()) vm.nextHit(true) else vm.runSearch(q)
+        }),
+        modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { KeyRouter.textFieldFocused = it.isFocused },
+        decorationBox = { inner ->
+            Row(
+                Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp))
+                    .border(BorderStroke(2.dp, c.primary), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Search, null, tint = c.muted, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f)) {
+                    if (q.isEmpty()) Text("Procurar no PDF", color = c.muted, style = MaterialTheme.typography.bodyLarge)
+                    inner()
+                }
+                val total = vm.searchHits.size
+                if (total > 0 || vm.searching) {
+                    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(c.primary).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                        Text(
+                            if (total == 0) "…" else "${vm.searchIndex + 1}/$total" + if (vm.searching) "+" else "",
+                            style = MaterialTheme.typography.labelSmall, color = c.onPrimary,
+                        )
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun SearchResults(vm: ReaderViewModel, onGo: (Int) -> Unit, modifier: Modifier) {
+    val c = Pd.c
+    val resultsState = rememberLazyListState()
+    LaunchedEffect(vm.searchIndex) { if (vm.searchIndex >= 0) runCatching { resultsState.animateScrollToItem(vm.searchIndex) } }
+    LazyColumn(state = resultsState, modifier = modifier) {
+        itemsIndexed(vm.searchHits) { i, hit ->
+            val current = i == vm.searchIndex
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(if (current) c.currentHit else androidx.compose.ui.graphics.Color.Transparent)
+                    .clickable { vm.searchIndex = i; onGo(hit.page) }
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+            ) {
+                Text(fmtInt(hit.page + 1), style = MaterialTheme.typography.labelMedium, color = c.primaryText, modifier = Modifier.width(44.dp))
+                Text(
+                    hit.snippet.ifBlank { "Página ${fmtInt(hit.page + 1)}" }, style = MaterialTheme.typography.bodySmall,
+                    color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BookmarkList(
+    vm: ReaderViewModel,
+    marks: List<com.johankrs.pdfg.data.Bookmark>,
+    onGo: (Int) -> Unit,
+    onRename: (Int) -> Unit,
+    modifier: Modifier,
+) {
+    val c = Pd.c
+    val uri = vm.uri.toString()
+    Column(modifier) {
+        if (marks.isEmpty()) {
+            Text("Toque no marcador do topo (ou Ctrl+B) para marcar a página atual.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+        }
+        LazyColumn(Modifier.weight(1f)) {
+            itemsIndexed(marks, key = { _, b -> b.page }) { _, b ->
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .combinedClickable(onClick = { onGo(b.page) }, onLongClick = { menu = true })
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Bookmark, null, tint = c.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            b.label.ifBlank { "Página ${fmtInt(b.page + 1)}" }, style = MaterialTheme.typography.labelLarge,
+                            color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                        )
+                        Text("p. ${fmtInt(b.page + 1)}", style = MaterialTheme.typography.labelSmall, color = c.muted)
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Renomear") }, onClick = { menu = false; onRename(b.page) })
+                        DropdownMenuItem(text = { Text("Remover") }, onClick = { menu = false; AppStore.toggleBookmark(uri, b.page) })
                     }
                 }
             }
         }
     }
+}
 
-    renaming?.let { page ->
-        var label by remember(page) { mutableStateOf(marks.firstOrNull { it.page == page }?.label ?: "") }
-        AlertDialog(
-            onDismissRequest = { renaming = null },
-            containerColor = c.surface,
-            shape = RoundedCornerShape(24.dp),
-            title = { Text("Nome do marcador", style = MaterialTheme.typography.titleLarge, color = c.text) },
-            text = {
-                OutlinedTextField(
-                    label, { label = it }, singleLine = true, placeholder = { Text("Página ${page + 1}") },
-                    shape = RoundedCornerShape(14.dp), colors = pdFieldColors(),
-                )
-            },
-            confirmButton = { PdButton("Salvar", onClick = { AppStore.renameBookmark(uri, page, label.trim()); renaming = null }) },
-            dismissButton = { PdButton("Cancelar", style = PdButtonStyle.RAISED, onClick = { renaming = null }) },
-        )
-    }
+@Composable
+private fun RenameBookmarkDialog(vm: ReaderViewModel, marks: List<com.johankrs.pdfg.data.Bookmark>, page: Int, onDone: () -> Unit) {
+    val c = Pd.c
+    val uri = vm.uri.toString()
+    var label by remember(page) { mutableStateOf(marks.firstOrNull { it.page == page }?.label ?: "") }
+    AlertDialog(
+        onDismissRequest = onDone,
+        containerColor = c.surface,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Nome do marcador", style = MaterialTheme.typography.titleLarge, color = c.text) },
+        text = {
+            OutlinedTextField(
+                label, { label = it }, singleLine = true, placeholder = { Text("Página ${page + 1}") },
+                shape = RoundedCornerShape(14.dp), colors = pdFieldColors(),
+            )
+        },
+        confirmButton = { PdButton("Salvar", onClick = { AppStore.renameBookmark(uri, page, label.trim()); onDone() }) },
+        dismissButton = { PdButton("Cancelar", style = PdButtonStyle.RAISED, onClick = onDone) },
+    )
 }
 
 @Composable

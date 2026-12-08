@@ -7,12 +7,6 @@
 -keep class com.artifex.mupdf.fitz.** { *; }
 -dontwarn com.artifex.mupdf.**
 
-# O código do próprio app fica inteiro (é pequeno). Os testes instrumentados
-# rodam sobre este mesmo APK otimizado e chamam as classes do app diretamente.
+# O código do próprio app fica inteiro (é pequeno): nada dele é carregado por
+# nome de um jeito que o R8 não enxergue, mas assim não há surpresa.
 -keep class com.johankrs.pdfg.** { *; }
-
-# Também usados pelos testes; mantê-los custa pouco no tamanho.
--keep class kotlin.** { *; }
--keep class kotlinx.coroutines.** { *; }
-# Usado pelo executor dos testes (androidx.test) a partir do APK do app.
--keep class androidx.tracing.** { *; }

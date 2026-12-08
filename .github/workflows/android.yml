@@ -84,7 +84,7 @@ jobs:
           name: apk
           path: out/*.apk
 
-  # Testes num emulador Android de verdade, sobre o APK de release otimizado (R8).
+  # Testes num emulador Android de verdade: motor de PDF (debug) e uso real do APK de release (R8).
   test:
     runs-on: ubuntu-latest
     steps:
@@ -103,6 +103,9 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: PyMuPDF (gera os PDFs de exemplo)
+        run: python3 -m pip install --quiet pymupdf
+
       - name: Testes no emulador
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -111,9 +114,18 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           # bash com pipefail: sem isso, o "| tee" escondia uma falha dos testes.
+          # Depois dos testes do motor, o APK de release otimizado (R8) é usado como uma
+          # pessoa usaria (capturas.py): se ele fechar com erro, a release não sai.
           script: |
-            chmod +x gradlew && bash -o pipefail -c "./gradlew --no-daemon connectedReleaseAndroidTest -Ppedefe.debugSigning=true -Ppedefe.extraAbi=x86_64 2>&1 | tee test.log"
-            mkdir -p capturas && for f in $(adb shell ls /data/local/tmp/pedefe-capturas 2>/dev/null); do adb pull "/data/local/tmp/pedefe-capturas/$f" capturas/ >/dev/null; done; ls capturas || true
+            chmod +x gradlew && bash -o pipefail -c "./gradlew --no-daemon connectedDebugAndroidTest 2>&1 | tee test.log"
+            bash -o pipefail -c "./gradlew --no-daemon assembleRelease -Ppedefe.debugSigning=true -Ppedefe.extraAbi=x86_64 2>&1 | tee smoke-build.log"
+            bash -o pipefail -c "python3 .github/ci/capturas.py app/build/outputs/apk/release/app-release.apk capturas 2>&1 | tee capturas.log"
+
+      - name: Avisos do teste de uso
+        if: always()
+        run: |
+          [ -f capturas.log ] || exit 0
+          grep -E 'AVISO|Pronto\.' capturas.log | while read -r l; do echo "::warning title=Teste de uso::$l"; done || true
 
       # Capturas de tela num rascunho de release (só quem tem acesso ao repositório vê).
       - name: Publicar capturas de tela
@@ -135,7 +147,8 @@ jobs:
         if: failure()
         run: |
           {
-            grep -E '^e: |FAILED|What went wrong|Exception|AssertionError|Missing class|ERROR:' test.log | head -40 || true
+            cat test.log smoke-build.log capturas.log 2>/dev/null | grep -E '^e: |FAILED|What went wrong|Exception|AssertionError|Missing class|ERROR:|AVISO|fechou com erro|FATAL' | head -60 || true
+            [ -f crash.txt ] && head -60 crash.txt
             for f in app/build/outputs/androidTest-results/connected/*/*.xml app/build/outputs/androidTest-results/connected/*.xml; do
               [ -f "$f" ] && grep -A3 '<failure' "$f" | head -40
             done
