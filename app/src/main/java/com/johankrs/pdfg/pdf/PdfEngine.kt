@@ -5,6 +5,7 @@ import android.graphics.Color
 import com.artifex.mupdf.fitz.Buffer
 import com.artifex.mupdf.fitz.Cookie
 import com.artifex.mupdf.fitz.Document
+import com.artifex.mupdf.fitz.Font
 import com.artifex.mupdf.fitz.Matrix
 import com.artifex.mupdf.fitz.PDFAnnotation
 import com.artifex.mupdf.fitz.PDFDocument
@@ -105,6 +106,8 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
         private const val KEY_GROUP = "PdfgGroup"
         /** Seta grossa/pontuda: [ax, ay, bx, by, largura, 0 = grossa | 1 = pontuda]. */
         private const val KEY_ARROW = "PdfgArrow"
+        /** Texto original da caixa de texto (sem as quebras do ajuste de largura). */
+        private const val PDFG_TEXT = "PdfgText"
 
         /** Cor clara (amarelo, branco…): o número vai escuro por cima. */
         private fun isLight(argb: Long): Boolean {
@@ -776,7 +779,7 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
             }
         }
         a.update()
-        if (font != null && font != "Helvetica") runCatching { restyleFont(a, font) }
+        if (font != null) runCatching { restyleFont(a, font) }
     }
 
     private fun rebuildArrow(a: PDFAnnotation, na: PtF, nb: PtF, w: Float, code: Float) {
@@ -1003,37 +1006,96 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
     suspend fun addText(
         i: Int, rect: RectF, text: String, size: Float, color: Long, bold: Boolean, italic: Boolean,
     ) = onDoc {
+        // Acentos digitados ou colados como letra + sinal separado (NFD) viram a letra
+        // acentuada (NFC): assim o texto usa a fonte comum (com acentos) e não um caminho
+        // alternativo do MuPDF que, no Android, perde os sinais.
+        val clean = nfc(text)
         operation("Texto") {
             val p = page(i)
             val a = p.createAnnotation(PDFAnnotation.TYPE_FREE_TEXT)
             a.setRect(Rect(rect.x0, rect.y0, rect.x1, rect.y1))
-            a.setContents(text)
+            a.setContents(clean)
             a.setDefaultAppearance("Helv", size, rgb(color))
             a.setBorderWidth(0f)
             a.update()
-            if (bold || italic) {
-                val base = when {
-                    bold && italic -> "Helvetica-BoldOblique"
-                    bold -> "Helvetica-Bold"
-                    else -> "Helvetica-Oblique"
-                }
-                runCatching { restyleFont(a, base) }
-            }
+            runCatching { restyleFont(a, baseFontFor(bold, italic)) }
             p.update()
         }
     }
 
-    /** Troca a fonte usada na aparência já gerada pela variante negrito/itálico. */
+    private fun nfc(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFC)
+
+    private fun baseFontFor(bold: Boolean, italic: Boolean) = when {
+        bold && italic -> "Helvetica-BoldOblique"
+        bold -> "Helvetica-Bold"
+        italic -> "Helvetica-Oblique"
+        else -> "Helvetica"
+    }
+
+    /**
+     * Fonte da aparência já gerada (normal, negrito ou itálico). O MuPDF usa o MESMO objeto
+     * de fonte "Helv" para todas as caixas de texto do documento: mudar esse objeto deixava
+     * todas as caixas em negrito ou itálico. Aqui cada caixa ganha a sua própria fonte.
+     */
     private fun restyleFont(a: PDFAnnotation, baseFont: String) {
         val fonts = a.getObject().get("AP").get("N").get("Resources").get("Font")
-        if (fonts.isNull) return
-        val f = fonts.get("Helv")
-        if (f.isNull) return
+        if (fonts.isNull || fonts.get("Helv").isNull) return
+        val f = doc.newDictionary()
+        f.put("Type", doc.newName("Font"))
+        f.put("Subtype", doc.newName("Type1"))
         f.put("BaseFont", doc.newName(baseFont))
-        // Sem /Widths, o leitor usa a largura real de cada letra da fonte em negrito.
-        f.delete("Widths")
-        f.delete("FirstChar")
-        f.delete("LastChar")
+        // Mesma codificação que o MuPDF usa ao escrever o texto (com os acentos do português).
+        f.put("Encoding", doc.newName("WinAnsiEncoding"))
+        // Nunca PDFDocument.addObject: no JNI do MuPDF ele solta uma referência que não é
+        // dele e devolve o próprio dicionário (memória liberada duas vezes, achado pelo
+        // teste de memória). createObject + writeObject guardam as referências certas.
+        val ref = doc.createObject()
+        ref.writeObject(f)
+        fonts.put("Helv", ref)
+    }
+
+    /** Texto original da caixa, sem as quebras de linha que o ajuste de largura pôs. */
+    private fun originalText(a: PDFAnnotation): String {
+        val o = a.getObject().get(PDFG_TEXT)
+        return if (!o.isNull) o.asString() else a.contents.orEmpty()
+    }
+
+    /**
+     * Muda a largura da caixa de texto [index] para ir de [x0] a [x1]: a letra fica do mesmo
+     * tamanho, o texto quebra de novo nas linhas e a altura acompanha. A quebra é feita aqui,
+     * com a largura real das letras da fonte da caixa (o negrito é mais largo que a fonte
+     * que o MuPDF usaria para medir), e o texto original fica guardado para a próxima vez.
+     */
+    suspend fun reflowText(i: Int, index: Int, x0: Float, x1: Float) = onDoc {
+        operation("Largura do texto") {
+            val p = page(i)
+            val list: Array<PDFAnnotation> = p.annotations ?: return@operation
+            val a = list.getOrNull(index)?.takeIf { it.type == PDFAnnotation.TYPE_FREE_TEXT } ?: return@operation
+            val baseFont = runCatching {
+                a.getObject().get("AP").get("N").get("Resources").get("Font").get("Helv").get("BaseFont").asName()
+            }.getOrNull() ?: "Helvetica"
+            val da = a.defaultAppearance
+            val size = da?.size?.takeIf { it > 0f } ?: 12f
+            val original = nfc(originalText(a))
+            val font = Font(baseFont)
+            val lines = try {
+                AnnotHit.wrapText(original, (x1 - x0) * 0.97f) { str ->
+                    var w = 0f
+                    for (ch in str) w += font.advanceGlyph(font.encodeCharacter(ch.code), false)
+                    w * size
+                }
+            } finally {
+                font.destroy()
+            }
+            val r = a.rect
+            val h = lines.size * 1.2f * size + 0.35f * size
+            a.setRect(Rect(x0, r.y0, x1, r.y0 + h))
+            a.setContents(lines.joinToString("\n"))
+            a.getObject().put(PDFG_TEXT, doc.newString(original))
+            a.update()
+            runCatching { restyleFont(a, baseFont) }
+            p.update()
+        }
     }
 
     /** Fonte usada na aparência de uma anotação de texto (para testes automáticos). */

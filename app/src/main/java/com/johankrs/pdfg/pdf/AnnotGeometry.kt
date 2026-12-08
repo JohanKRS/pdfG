@@ -201,6 +201,36 @@ object AnnotHit {
         return out
     }
 
+    /**
+     * Quebra [text] em linhas que cabem em [maxW] (mesma unidade de [measure]): por
+     * palavras, mantendo as quebras de linha que a pessoa digitou. Uma palavra maior que
+     * a largura é cortada por letras.
+     */
+    fun wrapText(text: String, maxW: Float, measure: (String) -> Float): List<String> {
+        val out = ArrayList<String>()
+        for (para in text.split('\n')) {
+            var line = ""
+            for (word in para.split(' ')) {
+                val cand = if (line.isEmpty()) word else "$line $word"
+                if (line.isEmpty() || measure(cand) <= maxW) {
+                    line = cand
+                } else {
+                    out += line
+                    line = word
+                }
+                // Palavra comprida demais sozinha: corta por letras.
+                while (line.length > 1 && measure(line) > maxW) {
+                    var k = line.length - 1
+                    while (k > 1 && measure(line.substring(0, k)) > maxW) k--
+                    out += line.substring(0, k)
+                    line = line.substring(k)
+                }
+            }
+            out += line
+        }
+        return out
+    }
+
     /** Mesma linha de texto: as faixas se sobrepõem em pelo menos metade da altura. */
     fun sameRow(a: QuadF, b: QuadF): Boolean {
         val overlap = min(a.bottom, b.bottom) - max(a.top, b.top)

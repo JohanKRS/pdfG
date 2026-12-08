@@ -150,10 +150,14 @@ fun PageView(
                 if (sel.mode == EditMode.NONE) return null
                 val pad = SEL_PAD_DP.dp.toPx()
                 val touch = HANDLE_TOUCH_DP.dp.toPx()
-                val hs = handlePoints(sel.mode, sel.bounds, sel.ends, pad, ::toScreen)
+                val hs = handlePoints(sel.mode, sel.bounds, sel.ends, pad, ::toScreen, sides = sel.isText)
                 val k = hs.indices.minByOrNull { hypot(hs[it].x - o.x, hs[it].y - o.y) }
                 if (k != null && hypot(hs[k].x - o.x, hs[k].y - o.y) <= touch) {
-                    return if (sel.mode == EditMode.ENDS) Grab.End(k) else Grab.Corner(k)
+                    return when {
+                        sel.mode == EditMode.ENDS -> Grab.End(k)
+                        k >= 4 -> Grab.Side(k - 4)
+                        else -> Grab.Corner(k)
+                    }
                 }
                 // O próprio item (o traço, com folga de dedo), não o retângulo em volta.
                 if (AnnotHit.grabs(sel.shapes, toPage(o), GRAB_SLOP_DP.dp.toPx() / scale)) return Grab.Move
@@ -247,6 +251,7 @@ fun PageView(
                     when (grab) {
                         Grab.Move -> vm.moveSelection(drag.dx, drag.dy)
                         is Grab.Corner -> vm.resizeSelection(previewRect(drag))
+                        is Grab.Side -> previewRect(drag).let { vm.reflowSelection(it.x0, it.x1) }
                         is Grab.End -> previewEnds(drag).let { (a, b) -> vm.setSelectionEnds(a, b) }
                     }
                 } else {
@@ -454,7 +459,14 @@ fun PageView(
                 if (!redrawn) {
                     // Mover (e caixa de texto, que muda de tamanho por igual): a imagem do item.
                     d.img?.let { img ->
-                        if (d.grab !is Grab.End) {
+                        if (d.grab is Grab.Side) {
+                            // Largura do texto: a letra não estica; o texto quebra de novo ao soltar.
+                            val dx = pr.x0 - d.sel.bounds.x0
+                            drawImageIn(
+                                img.ghost, toScreen(img.rect.x0 + dx, img.rect.y0), toScreen(img.rect.x1 + dx, img.rect.y1),
+                                alpha = 0.9f,
+                            )
+                        } else if (d.grab !is Grab.End) {
                             val map = AnnotHit.mapper(d.sel.bounds, pr)
                             val a = map(PtF(img.rect.x0, img.rect.y0))
                             val b = map(PtF(img.rect.x1, img.rect.y1))
@@ -466,7 +478,7 @@ fun PageView(
                         drawLine(selColor, toScreen(a.x, a.y), toScreen(b.x, b.y), 3.dp.toPx(), cap = StrokeCap.Round)
                     }
                 }
-                drawSelection(d.sel.mode, pr, if (d.sel.mode == EditMode.ENDS) previewEnds(d) else null, pad, selColor, handleFill, ::toScreen)
+                drawSelection(d.sel.mode, pr, if (d.sel.mode == EditMode.ENDS) previewEnds(d) else null, pad, selColor, handleFill, ::toScreen, d.sel.isText)
             } else if (selHere != null) {
                 if (selHere.isMulti) {
                     // Vários itens: um contorno fino em cada um, além do contorno do grupo.
@@ -481,7 +493,7 @@ fun PageView(
                         )
                     }
                 }
-                drawSelection(selHere.mode, selHere.bounds, selHere.ends, pad, selColor, handleFill, ::toScreen)
+                drawSelection(selHere.mode, selHere.bounds, selHere.ends, pad, selColor, handleFill, ::toScreen, selHere.isText)
             }
             // Retângulo da seleção por área, enquanto o dedo puxa.
             marquee?.let { (a, b) ->
@@ -541,6 +553,8 @@ private const val HANDLE_TOUCH_DP = 24f
 private const val HANDLE_RADIUS_DP = 7f
 /** Tamanho mínimo ao redimensionar (pontos da página). */
 private const val MIN_SIZE = 6f
+/** Largura mínima da caixa de texto ao puxar um lado (pontos da página). */
+private const val MIN_TEXT_W = 24f
 
 /** O que o dedo pegou no item selecionado. */
 private sealed interface Grab {
@@ -549,6 +563,8 @@ private sealed interface Grab {
     data class Corner(val k: Int) : Grab
     /** Ponta da linha/seta: 0 começo, 1 fim. */
     data class End(val k: Int) : Grab
+    /** Lado da caixa de texto: 0 esquerdo, 1 direito (muda a largura, a letra fica igual). */
+    data class Side(val k: Int) : Grab
 }
 
 /** Imagens da prévia: o item sozinho e o pedaço da página sem ele, cobrindo [rect]. */
@@ -579,6 +595,9 @@ private fun previewRect(d: SelDrag): RectF {
             // Caixa de texto: a letra cresce junto, então a caixa muda de tamanho por igual.
             if (d.sel.look?.kind == LookKind.TEXT) AnnotHit.uniformResize(b, free, g.k, MIN_SIZE) else free
         }
+        is Grab.Side ->
+            if (g.k == 0) RectF(min(b.x0 + d.dx, b.x1 - MIN_TEXT_W), b.y0, b.x1, b.y1)
+            else RectF(b.x0, b.y0, max(b.x1 + d.dx, b.x0 + MIN_TEXT_W), b.y1)
         is Grab.End -> {
             val (a, c) = previewEnds(d)
             // A ponta grossa da seta fica fora da linha: mantém a folga que havia em volta.
@@ -597,21 +616,25 @@ private fun previewEnds(d: SelDrag): Pair<PtF, PtF> {
     return when (val g = d.grab) {
         is Grab.End -> if (g.k == 0) PtF(a.x + d.dx, a.y + d.dy) to b else a to PtF(b.x + d.dx, b.y + d.dy)
         Grab.Move -> PtF(a.x + d.dx, a.y + d.dy) to PtF(b.x + d.dx, b.y + d.dy)
-        is Grab.Corner -> e
+        is Grab.Corner, is Grab.Side -> e
     }
 }
 
 /** Onde ficam as bolinhas (tela): cantos do contorno, ou as pontas da linha/seta. */
 private fun handlePoints(
     mode: EditMode, b: RectF, ends: Pair<PtF, PtF>?, pad: Float, toScreen: (Float, Float) -> Offset,
+    sides: Boolean = false,
 ): List<Offset> = when (mode) {
     EditMode.BOX -> {
         val tl = toScreen(b.x0, b.y0)
         val br = toScreen(b.x1, b.y1)
-        listOf(
+        val corners = listOf(
             Offset(tl.x - pad, tl.y - pad), Offset(br.x + pad, tl.y - pad),
             Offset(br.x + pad, br.y + pad), Offset(tl.x - pad, br.y + pad),
         )
+        // Caixa de texto: bolinhas no meio dos lados mudam só a largura (índices 4 e 5).
+        if (sides) corners + listOf(Offset(tl.x - pad, (tl.y + br.y) / 2), Offset(br.x + pad, (tl.y + br.y) / 2))
+        else corners
     }
     EditMode.ENDS -> ends?.let { (a, c) -> listOf(toScreen(a.x, a.y), toScreen(c.x, c.y)) }.orEmpty()
     else -> emptyList()
@@ -620,7 +643,7 @@ private fun handlePoints(
 /** Contorno tracejado (menos em linhas/setas, que mostram só as pontas) e as bolinhas. */
 private fun DrawScope.drawSelection(
     mode: EditMode, b: RectF, ends: Pair<PtF, PtF>?, pad: Float, color: Color, fill: Color,
-    toScreen: (Float, Float) -> Offset,
+    toScreen: (Float, Float) -> Offset, sides: Boolean = false,
 ) {
     if (mode != EditMode.ENDS || ends == null) {
         val tl = toScreen(b.x0, b.y0)
@@ -632,9 +655,20 @@ private fun DrawScope.drawSelection(
         )
     }
     val r = HANDLE_RADIUS_DP.dp.toPx()
-    handlePoints(mode, b, ends, pad, toScreen).forEach { h ->
-        drawCircle(fill, r, h)
-        drawCircle(color, r, h, style = Stroke(2.5.dp.toPx()))
+    handlePoints(mode, b, ends, pad, toScreen, sides).forEachIndexed { k, h ->
+        if (k >= 4) {
+            // Lado da caixa de texto: pílula em pé (puxa para os lados).
+            val w = r * 1.1f
+            val hh = r * 2.4f
+            drawRoundRect(fill, Offset(h.x - w / 2, h.y - hh / 2), Size(w, hh), androidx.compose.ui.geometry.CornerRadius(w / 2))
+            drawRoundRect(
+                color, Offset(h.x - w / 2, h.y - hh / 2), Size(w, hh), androidx.compose.ui.geometry.CornerRadius(w / 2),
+                style = Stroke(2.5.dp.toPx()),
+            )
+        } else {
+            drawCircle(fill, r, h)
+            drawCircle(color, r, h, style = Stroke(2.5.dp.toPx()))
+        }
     }
 }
 

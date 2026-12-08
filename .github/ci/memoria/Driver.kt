@@ -63,9 +63,11 @@ fun main(args: Array<String>): Unit = runBlocking {
                             when (rnd.nextInt(3)) {
                                 0 -> e.moveAnnotation(i, sel.index, rnd.nextFloat() * 60 - 30, rnd.nextFloat() * 60 - 30)
                                 1 -> { val b = sel.bounds; e.resizeAnnotation(i, sel.index, b, RectF(b.x0, b.y0, b.x1 + 20f, b.y1 + 15f)) }
+                                // (caixa de texto: largura nova; nos outros tipos não faz nada)
                                 else -> sel.ends?.let { (a, b) -> e.setLineEnds(i, sel.index, a, PtF(b.x + 10f, b.y - 10f)) }
                             }
                             e.selectionInfo(i, sel.index)
+                            if (rnd.nextInt(3) == 0) e.reflowText(i, sel.index, sel.bounds.x0, sel.bounds.x0 + 30f + rnd.nextFloat() * 300f)
                         }
                     }
                     11 -> e.annotations(i).randomOrNull(rnd)?.let { e.deleteAnnotation(i, it.index) }

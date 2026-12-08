@@ -428,6 +428,8 @@ fun ReaderScreen(vm: ReaderViewModel, onBack: () -> Unit, onOpenSettings: () -> 
             onDismiss = { textRequest = null },
             onConfirm = { choice ->
                 textRequest = null
+                vm.textBold = choice.bold
+                vm.textItalic = choice.italic
                 vm.pages.getOrNull(page)?.let { geom ->
                     vm.addText(page, textRect(geom, pt, choice), choice.text, choice.size, choice.color, choice.bold, choice.italic)
                 }

@@ -346,6 +346,85 @@ class PdfEngineTest {
     }
 
     /**
+     * Linhas (em pixels) de [bmp] com tinta escura entre as alturas [y0] e [y1] da página
+     * (em pontos, [scale] pixels por ponto): primeira e última linha com tinta.
+     */
+    private fun inkRows(bmp: android.graphics.Bitmap, scale: Float, y0: Float, y1: Float): Pair<Int, Int>? {
+        var first = -1
+        var last = -1
+        for (y in (y0 * scale).toInt().coerceAtLeast(0) until (y1 * scale).toInt().coerceAtMost(bmp.height)) {
+            var dark = false
+            for (x in 0 until bmp.width) {
+                val c = bmp.getPixel(x, y)
+                if (Color.red(c) + Color.green(c) + Color.blue(c) < 300) { dark = true; break }
+            }
+            if (dark) { if (first < 0) first = y; last = y }
+        }
+        return if (first < 0) null else first to last
+    }
+
+    /**
+     * 0.7.3: o texto final mostra os acentos (também quando vêm como letra + sinal separado),
+     * cada caixa guarda a sua fonte (o número em negrito deixava todas em negrito) e puxar o
+     * lado muda a largura: o texto quebra de novo, a letra fica igual e a altura acompanha.
+     */
+    @Test
+    fun textKeepsAccentsFontAndReflows(): Unit = runBlocking {
+        val f = samplePdf("acentos.pdf", 1)
+        val e = PdfEngine.open(f)
+        val black = 0xFF000000
+        val accented = "ÃÉÎÕÜÇ"
+        val nfd = java.text.Normalizer.normalize(accented, java.text.Normalizer.Form.NFD)
+        assertNotEquals("a amostra precisa vir com os sinais separados", accented, nfd)
+        e.addText(0, RectF(60f, 260f, 500f, 320f), "AEIOUC", 40f, black, bold = false, italic = false)
+        e.addText(0, RectF(60f, 360f, 500f, 420f), accented, 40f, black, bold = false, italic = false)
+        e.addText(0, RectF(60f, 460f, 500f, 520f), nfd, 40f, black, bold = true, italic = false)
+        e.addNumber(0, PtF(540f, 700f), 1, "1", 0xFF1E88E5, 12f)
+        val texts = e.annotations(0).filter { it.type == PDFAnnotation.TYPE_FREE_TEXT }.map { it.index }
+        assertEquals(
+            "cada caixa com a sua fonte, mesmo depois do número em negrito",
+            listOf("Helvetica", "Helvetica", "Helvetica-Bold"), texts.take(3).map { e.freeTextFont(0, it) },
+        )
+
+        val scale = 2f
+        val bmp = e.render(0, (595 * scale).toInt())
+        val plain = inkRows(bmp, scale, 240f, 340f)
+        val acc = inkRows(bmp, scale, 340f, 440f)
+        val sep = inkRows(bmp, scale, 440f, 540f)
+        assertNotNull("texto sem acento desenhado", plain)
+        assertNotNull("texto com acento desenhado", acc)
+        assertNotNull("texto com sinais separados desenhado", sep)
+        val hPlain = plain!!.second - plain.first
+        val hAcc = acc!!.second - acc.first
+        val hSep = sep!!.second - sep.first
+        // Os acentos sobem acima das maiúsculas e a cedilha desce: o desenho fica bem mais alto.
+        assertTrue("acentos sumiram: altura $hAcc px contra $hPlain px sem acento", hAcc > hPlain + 10 * scale)
+        assertTrue("sinais separados sumiram: altura $hSep px contra $hPlain px sem acento", hSep > hPlain + 10 * scale)
+
+        // Largura: mais estreita quebra em linhas e a caixa cresce para baixo; larga volta a uma linha.
+        e.addText(0, RectF(60f, 600f, 540f, 630f), "Infração gravíssima: condução sem habilitação", 14f, black, bold = true, italic = false)
+        val t = e.annotations(0).last().index
+        val b0 = e.selectionInfo(0, t)!!.bounds
+        e.reflowText(0, t, b0.x0, b0.x0 + 140f)
+        val b1 = e.selectionInfo(0, t)!!.bounds
+        assertEquals("largura nova", 140f, b1.x1 - b1.x0, 6f)
+        assertTrue("não ficou mais alta: $b0 -> $b1", b1.y1 - b1.y0 > (b0.y1 - b0.y0) * 1.8f)
+        assertEquals("Helvetica-Bold", e.freeTextFont(0, t))
+        e.reflowText(0, t, b1.x0, b1.x0 + 480f)
+        val b2 = e.selectionInfo(0, t)!!.bounds
+        assertTrue("não voltou a uma linha: $b2", b2.y1 - b2.y0 < (b1.y1 - b1.y0) / 1.8f)
+
+        val saved = e.saveWork()
+        e.close()
+        val doc = Document.openDocument(saved.absolutePath)
+        val annots = (doc.loadPage(0) as PDFPage).annotations.orEmpty().filter { it.type == PDFAnnotation.TYPE_FREE_TEXT }
+        assertEquals("letra + sinal vira a letra acentuada", accented, annots[2].contents)
+        assertEquals("Infração gravíssima: condução sem habilitação", annots.last().contents)
+        assertEquals("a letra não muda com a largura", 14f, annots.last().defaultAppearance.size, 0.01f)
+        doc.destroy()
+    }
+
+    /**
      * Erro nativo do 0.6.0: as listas de números (cor de preenchimento, tracejado, pontas
      * da seta grossa) ficavam com uma referência a menos no MuPDF. Depois que o coletor
      * de lixo rodava, desfazer + uma nova edição (ou salvar) liberava a mesma memória duas

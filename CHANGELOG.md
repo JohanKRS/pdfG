@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.7.3] - 2026-12-08
+
+### Caixa de texto
+- Os botões de negrito e itálico saíram da barra de ferramentas: o estilo é escolhido
+  na própria janela da caixa de texto, e a próxima caixa já abre com o último estilo usado.
+- Acentos e cedilha aparecem no texto final, inclusive quando o teclado ou o texto
+  colado manda a letra e o sinal separados.
+- Uma caixa em negrito (ou um número) não deixa mais as outras caixas da página em
+  negrito ou itálico: cada caixa guarda a sua própria fonte. Caixas antigas que já
+  ficaram assim continuam como estão.
+- Caixa de texto dinâmica: ao selecionar uma caixa de texto aparecem duas alças nas
+  laterais. Puxar uma delas muda a largura da caixa, o texto se reorganiza nas linhas
+  com a letra do mesmo tamanho e a altura acompanha. Os cantos continuam aumentando ou
+  diminuindo a letra junto com a caixa, sem deformar.
+- As quebras de linha que você digitou são mantidas; as outras são refeitas a cada
+  mudança de largura, também no negrito (que é mais largo).
+
 ## [0.7.2] - 2026-12-08
 
 ### Toque duplo animado

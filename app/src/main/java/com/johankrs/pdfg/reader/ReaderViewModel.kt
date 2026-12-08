@@ -19,6 +19,7 @@ import com.johankrs.pdfg.PdfgApp
 import com.johankrs.pdfg.data.AppStore
 import com.johankrs.pdfg.data.DocFiles
 import com.johankrs.pdfg.pdf.AnnotLook
+import com.johankrs.pdfg.pdf.LookKind
 import com.johankrs.pdfg.pdf.AnnotShape
 import com.johankrs.pdfg.pdf.ArrowStyle
 import com.johankrs.pdfg.pdf.EditMode
@@ -107,6 +108,8 @@ data class Selection(
     val members: List<Int> = emptyList(),
 ) {
     val isMulti get() = members.size > 1
+    /** Caixa de texto: além dos cantos, tem as bolinhas dos lados (largura). */
+    val isText get() = !isMulti && look?.kind == LookKind.TEXT
 }
 
 private fun SelInfo.toSelection(page: Int) = Selection(page, index, bounds, mode, ends, shapes, look, members)
@@ -179,7 +182,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     /** Próximo número a colocar (continua a contagem da página ao escolher a ferramenta). */
     var nextNumber by mutableIntStateOf(1)
     private var lastNumberPage = -1
-    /** Negrito/itálico padrão da próxima caixa de texto (botões N e I do dock). */
+    /** Negrito/itálico da próxima caixa de texto (o último escolhido na caixa de texto). */
     var textBold by mutableStateOf(false)
     var textItalic by mutableStateOf(false)
     var selection by mutableStateOf<Selection?>(null)
@@ -563,6 +566,10 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     /** Redimensiona a seleção para ocupar [to]. */
     fun resizeSelection(to: RectF) =
         editSelection("mudar o tamanho") { e, s -> e.resizeAnnotation(s.page, s.index, s.bounds, to) }
+
+    /** Caixa de texto selecionada com nova largura: o texto quebra de novo, a letra fica igual. */
+    fun reflowSelection(x0: Float, x1: Float) =
+        editSelection("mudar a largura do texto") { e, s -> e.reflowText(s.page, s.index, x0, x1) }
 
     /** Novas pontas da linha/seta selecionada. */
     fun setSelectionEnds(a: PtF, b: PtF) =
