@@ -5,8 +5,9 @@
 ### Caixa de texto
 - Os botões de negrito e itálico saíram da barra de ferramentas: o estilo é escolhido
   na própria janela da caixa de texto, e a próxima caixa já abre com o último estilo usado.
-- Acentos e cedilha aparecem no texto final, inclusive quando o teclado ou o texto
-  colado manda a letra e o sinal separados.
+- Acentos e cedilha aparecem no texto final. O acento das maiúsculas (É, Ã, Ô) era
+  cortado no topo da caixa; agora o texto desce um pouco e o acento aparece inteiro.
+  Também vale quando o teclado ou o texto colado manda a letra e o sinal separados.
 - Uma caixa em negrito (ou um número) não deixa mais as outras caixas da página em
   negrito ou itálico: cada caixa guarda a sua própria fonte. Caixas antigas que já
   ficaram assim continuam como estão.
@@ -16,6 +17,10 @@
   diminuindo a letra junto com a caixa, sem deformar.
 - As quebras de linha que você digitou são mantidas; as outras são refeitas a cada
   mudança de largura, também no negrito (que é mais largo).
+- Letra maior ou menor na hora: com a caixa de texto selecionada, ao lado do Apagar
+  aparece um controle – 16 + com o tamanho da letra. Em texto de uma linha só a caixa
+  acompanha a letra; em texto que quebra em linhas a largura fica e o texto se
+  reorganiza. Cada toque entra no desfazer.
 
 ## [0.7.2] - 2026-12-08
 

@@ -7,7 +7,24 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
+import com.johankrs.pdfg.ui.AppFont
+import com.johankrs.pdfg.ui.PdCircleButton
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -513,15 +530,53 @@ fun PageView(
             val pad = SEL_PAD_DP * density.density
             val top = tl.y - pad
             val btnY = if (top > 64 * density.density) top - 54 * density.density else br.y + pad + 14 * density.density
-            PdButton(
-                "Apagar",
-                onClick = { vm.deleteSelection() },
-                style = PdButtonStyle.DANGER,
-                leading = Icons.Filled.Delete,
-                height = 42.dp,
-                modifier = Modifier.offset { IntOffset(tl.x.roundToInt().coerceAtLeast(0), btnY.roundToInt()) },
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                // Junto do item, sem sair da página pela direita.
+                modifier = Modifier.layout { m, cons ->
+                    val pl = m.measure(cons.copy(minWidth = 0, minHeight = 0))
+                    layout(pl.width, pl.height) {
+                        val x = tl.x.roundToInt().coerceAtMost(widthPx.roundToInt() - pl.width).coerceAtLeast(0)
+                        pl.place(x, btnY.roundToInt())
+                    }
+                },
+            ) {
+                PdButton(
+                    "Apagar",
+                    onClick = { vm.deleteSelection() },
+                    style = PdButtonStyle.DANGER,
+                    leading = Icons.Filled.Delete,
+                    height = 42.dp,
+                )
+                if (sel.isText) TextSizeStepper(
+                    size = (sel.look?.textSize ?: 0f) / textScaleFor(geom.w),
+                    onStep = { up -> vm.stepSelectionTextSize(up) },
+                )
+            }
         }
+    }
+}
+
+/** –/+ da letra da caixa de texto selecionada, com o tamanho atual no meio. */
+@Composable
+private fun TextSizeStepper(size: Float, onStep: (Boolean) -> Unit) {
+    val c = Pd.c
+    Row(
+        Modifier.height(42.dp).clip(RoundedCornerShape(21.dp)).background(c.surface).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PdCircleButton(Icons.Filled.Remove, "Letra menor", { onStep(false) }, size = 34.dp, enabled = size > MIN_TEXT_PT + 0.5f)
+        Text(
+            if (size > 0f) size.roundToInt().toString() else "–",
+            color = c.text,
+            fontFamily = AppFont,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 16.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.width(36.dp),
+        )
+        PdCircleButton(Icons.Filled.Add, "Letra maior", { onStep(true) }, size = 34.dp, enabled = size < MAX_TEXT_PT - 0.5f)
     }
 }
 

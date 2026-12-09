@@ -108,6 +108,14 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
         private const val KEY_ARROW = "PdfgArrow"
         /** Texto original da caixa de texto (sem as quebras do ajuste de largura). */
         private const val PDFG_TEXT = "PdfgText"
+        /**
+         * Quanto o texto desce dentro da caixa (fração do tamanho da letra). O MuPDF põe a
+         * primeira linha a 0,8 da letra abaixo do topo e corta o que passa da caixa: o acento
+         * das maiúsculas (É, Ã, Ô vão até ~0,94) ficava cortado. Descendo 0,16 ele cabe.
+         */
+        private const val TEXT_DROP = 0.16f
+        /** Primeiro posicionamento do texto na aparência ("x y Td"). */
+        private val TD_RE = Regex("""(-?[0-9.]+(?:e-?[0-9]+)?) (-?[0-9.]+(?:e-?[0-9]+)?) Td""")
 
         /** Cor clara (amarelo, branco…): o número vai escuro por cima. */
         private fun isLight(argb: Long): Boolean {
@@ -635,7 +643,7 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
                 val en = a.lineEndingStyles?.getOrNull(1) ?: PDFAnnotation.LINE_ENDING_NONE
                 AnnotLook(if (en != PDFAnnotation.LINE_ENDING_NONE) LookKind.PATH_ARROW else LookKind.PEN, color, width, opacity)
             }
-            PDFAnnotation.TYPE_FREE_TEXT -> AnnotLook(LookKind.TEXT, color, width, opacity)
+            PDFAnnotation.TYPE_FREE_TEXT -> AnnotLook(LookKind.TEXT, color, width, opacity, textSize = textSizeOf(a))
             else -> AnnotLook(LookKind.OTHER, color, width, opacity)
         }
     }
@@ -779,7 +787,7 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
             }
         }
         a.update()
-        if (font != null) runCatching { restyleFont(a, font) }
+        if (font != null) finishText(a, font)
     }
 
     private fun rebuildArrow(a: PDFAnnotation, na: PtF, nb: PtF, w: Float, code: Float) {
@@ -1018,7 +1026,7 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
             a.setDefaultAppearance("Helv", size, rgb(color))
             a.setBorderWidth(0f)
             a.update()
-            runCatching { restyleFont(a, baseFontFor(bold, italic)) }
+            finishText(a, baseFontFor(bold, italic))
             p.update()
         }
     }
@@ -1054,6 +1062,35 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
         fonts.put("Helv", ref)
     }
 
+    /**
+     * Acabamento da caixa de texto depois que o MuPDF refaz a aparência: a fonte da própria
+     * caixa e, fora o número dentro do círculo (que tem posição medida), o texto um pouco
+     * mais para baixo, para o acento das maiúsculas não ser cortado no topo.
+     */
+    private fun finishText(a: PDFAnnotation, baseFont: String) {
+        runCatching { restyleFont(a, baseFont) }
+        if (groupOf(a) == null) runCatching { lowerText(a) }
+    }
+
+    private fun lowerText(a: PDFAnnotation) {
+        val size = a.defaultAppearance?.size?.takeIf { it > 0f } ?: 12f
+        val ap = a.getObject().get("AP").get("N")
+        if (ap.isNull || !ap.isStream) return
+        // Bytes como estão (o texto vai em WinAnsi): ISO-8859-1 ida e volta não muda nada.
+        val content = String(ap.readStream(), Charsets.ISO_8859_1)
+        val m = TD_RE.find(content) ?: return
+        val y = m.groupValues[2].toFloatOrNull() ?: return
+        val moved = content.replaceRange(m.range, m.groupValues[1] + " " + "%.3f".format(java.util.Locale.ROOT, y - TEXT_DROP * size) + " Td")
+        // writeStream(String) do JNI mandaria UTF-8 e estragaria as letras acentuadas.
+        val buf = Buffer()
+        try {
+            buf.writeBytes(moved.toByteArray(Charsets.ISO_8859_1))
+            ap.writeStream(buf)
+        } finally {
+            buf.destroy()
+        }
+    }
+
     /** Texto original da caixa, sem as quebras de linha que o ajuste de largura pôs. */
     private fun originalText(a: PDFAnnotation): String {
         val o = a.getObject().get(PDFG_TEXT)
@@ -1069,33 +1106,74 @@ class PdfEngine private constructor(private var doc: PDFDocument, private val wo
     suspend fun reflowText(i: Int, index: Int, x0: Float, x1: Float) = onDoc {
         operation("Largura do texto") {
             val p = page(i)
-            val list: Array<PDFAnnotation> = p.annotations ?: return@operation
-            val a = list.getOrNull(index)?.takeIf { it.type == PDFAnnotation.TYPE_FREE_TEXT } ?: return@operation
-            val baseFont = runCatching {
-                a.getObject().get("AP").get("N").get("Resources").get("Font").get("Helv").get("BaseFont").asName()
-            }.getOrNull() ?: "Helvetica"
-            val da = a.defaultAppearance
-            val size = da?.size?.takeIf { it > 0f } ?: 12f
-            val original = nfc(originalText(a))
-            val font = Font(baseFont)
-            val lines = try {
-                AnnotHit.wrapText(original, (x1 - x0) * 0.97f) { str ->
-                    var w = 0f
-                    for (ch in str) w += font.advanceGlyph(font.encodeCharacter(ch.code), false)
-                    w * size
-                }
-            } finally {
-                font.destroy()
-            }
-            val r = a.rect
-            val h = lines.size * 1.2f * size + 0.35f * size
-            a.setRect(Rect(x0, r.y0, x1, r.y0 + h))
-            a.setContents(lines.joinToString("\n"))
-            a.getObject().put(PDFG_TEXT, doc.newString(original))
-            a.update()
-            runCatching { restyleFont(a, baseFont) }
+            val a = freeTextAt(p, index) ?: return@operation
+            relayoutText(a, x0, x1, textSizeOf(a))
             p.update()
         }
+    }
+
+    /**
+     * Letra maior ou menor ([delta] pontos, entre [minSize] e [maxSize]) na caixa de texto
+     * [index]. Texto numa linha só: a caixa acompanha a letra na largura (até a borda da
+     * página). Texto que já quebra em linhas: a largura fica e o texto quebra de novo.
+     */
+    suspend fun stepTextSize(i: Int, index: Int, delta: Float, minSize: Float, maxSize: Float) = onDoc {
+        operation("Tamanho da letra") {
+            val p = page(i)
+            val a = freeTextAt(p, index) ?: return@operation
+            val old = textSizeOf(a)
+            val size = (old + delta).coerceIn(minSize, maxSize)
+            if (kotlin.math.abs(size - old) < 0.01f) return@operation
+            val r = a.rect
+            val w = r.x1 - r.x0
+            val original = nfc(originalText(a))
+            val oneLine = measureLines(a, original, w, old).size == original.split('\n').size
+            val pageRight = p.bounds.x1
+            val x1 = if (oneLine) min(r.x0 + w * size / old, max(r.x1, pageRight - 4f)) else r.x1
+            val da = a.defaultAppearance
+            a.setDefaultAppearance(da?.font ?: "Helv", size, da?.color ?: floatArrayOf(0f))
+            relayoutText(a, r.x0, max(x1, r.x0 + 8f), size)
+            p.update()
+        }
+    }
+
+    private fun freeTextAt(p: PDFPage, index: Int): PDFAnnotation? {
+        val list: Array<PDFAnnotation> = p.annotations ?: return null
+        return list.getOrNull(index)?.takeIf { it.type == PDFAnnotation.TYPE_FREE_TEXT && groupOf(it) == null }
+    }
+
+    private fun textSizeOf(a: PDFAnnotation): Float = a.defaultAppearance?.size?.takeIf { it > 0f } ?: 12f
+
+    private fun textFontOf(a: PDFAnnotation): String = runCatching {
+        a.getObject().get("AP").get("N").get("Resources").get("Font").get("Helv").get("BaseFont").asName()
+    }.getOrNull() ?: "Helvetica"
+
+    /** Linhas do texto numa caixa de largura [w], com a largura real das letras da fonte da caixa. */
+    private fun measureLines(a: PDFAnnotation, text: String, w: Float, size: Float): List<String> {
+        val font = Font(textFontOf(a))
+        return try {
+            AnnotHit.wrapText(text, w * 0.97f) { str ->
+                var sum = 0f
+                for (ch in str) sum += font.advanceGlyph(font.encodeCharacter(ch.code), false)
+                sum * size
+            }
+        } finally {
+            font.destroy()
+        }
+    }
+
+    /** Quebra o texto para a largura de [x0] a [x1] com a letra [size]; a altura acompanha. */
+    private fun relayoutText(a: PDFAnnotation, x0: Float, x1: Float, size: Float) {
+        val baseFont = textFontOf(a)
+        val original = nfc(originalText(a))
+        val lines = measureLines(a, original, x1 - x0, size)
+        val r = a.rect
+        val h = lines.size * 1.2f * size + 0.35f * size
+        a.setRect(Rect(x0, r.y0, x1, r.y0 + h))
+        a.setContents(lines.joinToString("\n"))
+        a.getObject().put(PDFG_TEXT, doc.newString(original))
+        a.update()
+        finishText(a, baseFont)
     }
 
     /** Fonte usada na aparência de uma anotação de texto (para testes automáticos). */

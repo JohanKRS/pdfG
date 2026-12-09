@@ -413,6 +413,12 @@ class PdfEngineTest {
         e.reflowText(0, t, b1.x0, b1.x0 + 480f)
         val b2 = e.selectionInfo(0, t)!!.bounds
         assertTrue("não voltou a uma linha: $b2", b2.y1 - b2.y0 < (b1.y1 - b1.y0) / 1.8f)
+        // –/+ da letra: numa linha só, a caixa alarga junto e a letra muda.
+        e.stepTextSize(0, t, 2f, 6f, 120f)
+        val b3 = e.selectionInfo(0, t)!!
+        assertEquals("letra maior", 16f, b3.look!!.textSize, 0.01f)
+        assertTrue("a caixa alargou com a letra: $b2 -> ${b3.bounds}", b3.bounds.x1 - b3.bounds.x0 > (b2.x1 - b2.x0) * 1.05f)
+        e.stepTextSize(0, t, -2f, 6f, 120f)
 
         val saved = e.saveWork()
         e.close()

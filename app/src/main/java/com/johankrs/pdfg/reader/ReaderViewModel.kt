@@ -75,6 +75,9 @@ val STROKE_WIDTHS = listOf(1f, 2f, 4.5f)
 /** Marca-texto livre: largura (pontos do PDF) e opacidade. */
 const val FREE_HIGHLIGHT_WIDTH = 12f
 const val FREE_HIGHLIGHT_OPACITY = 0.4f
+/** Limites do –/+ da letra na caixa de texto (pontos numa página A4). */
+const val MIN_TEXT_PT = 6f
+const val MAX_TEXT_PT = 120f
 
 /** Raio do círculo dos números: pequeno, médio, grande (pontos do PDF). */
 val NUMBER_RADII = listOf(8f, 11f, 15f)
@@ -570,6 +573,18 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     /** Caixa de texto selecionada com nova largura: o texto quebra de novo, a letra fica igual. */
     fun reflowSelection(x0: Float, x1: Float) =
         editSelection("mudar a largura do texto") { e, s -> e.reflowText(s.page, s.index, x0, x1) }
+
+    /**
+     * Letra da caixa de texto selecionada um pouco maior ([up]) ou menor: 2 pontos de cada
+     * vez numa página A4 (proporcional em páginas maiores, como os tamanhos P/M/G/GG).
+     */
+    fun stepSelectionTextSize(up: Boolean) {
+        val s = selection?.takeIf { it.isText } ?: return
+        val k = textScaleFor(pages.getOrNull(s.page)?.w ?: 595f)
+        editSelection("mudar o tamanho da letra") { e, sel ->
+            e.stepTextSize(sel.page, sel.index, if (up) 2f * k else -2f * k, MIN_TEXT_PT * k, MAX_TEXT_PT * k)
+        }
+    }
 
     /** Novas pontas da linha/seta selecionada. */
     fun setSelectionEnds(a: PtF, b: PtF) =

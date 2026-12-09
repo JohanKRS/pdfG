@@ -528,6 +528,23 @@ def annotate_page(out_dir, tag, k):
             tap_if(text("Inserir"), "o botão Inserir")
             time.sleep(1.2)
             check_alive(f"{tag}: inserir texto")
+            # Caixa selecionada (0.7.3): alças nos lados e o –/+ da letra ao lado do Apagar.
+            if tap_if(desc("Selecionar"), "a ferramenta de seleção"):
+                time.sleep(0.8)
+                sx, sy = at(0.17, 0.64 + 0.08 * k)
+                sh(f"input tap {sx} {sy}")
+                time.sleep(1.5)
+                if wait_for(desc("Letra maior"), 4) is None:
+                    warn(f"{tag}: a caixa de texto selecionada não mostrou o –/+ da letra")
+                else:
+                    shot(out_dir, f"{tag}-1p-texto-selecionado")
+                    for _ in range(2):
+                        tap_if(desc("Letra maior"), "aumentar a letra")
+                        time.sleep(1.2)
+                    check_alive(f"{tag}: aumentar a letra")
+                    shot(out_dir, f"{tag}-1q-letra-maior")
+                tap_if(desc("Selecionar"), "desligar a seleção")
+                time.sleep(0.8)
 
 
 # ---------------------------------------------------------------- Roteiro

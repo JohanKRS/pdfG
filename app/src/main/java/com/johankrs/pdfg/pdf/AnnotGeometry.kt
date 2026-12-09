@@ -69,6 +69,8 @@ data class AnnotLook(
     val shape: ShapeStyle? = null,
     /** Largura da haste da seta grossa/pontuda (pontos). */
     val fatWidth: Float = 0f,
+    /** Tamanho da letra da caixa de texto (pontos). */
+    val textSize: Float = 0f,
 )
 
 /** Imagens para arrastar: o item sozinho ([ghost]) e o pedaço da página sem ele ([patch]), ambos cobrindo [rect]. */

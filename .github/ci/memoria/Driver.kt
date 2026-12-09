@@ -68,6 +68,7 @@ fun main(args: Array<String>): Unit = runBlocking {
                             }
                             e.selectionInfo(i, sel.index)
                             if (rnd.nextInt(3) == 0) e.reflowText(i, sel.index, sel.bounds.x0, sel.bounds.x0 + 30f + rnd.nextFloat() * 300f)
+                            if (rnd.nextInt(3) == 0) e.stepTextSize(i, sel.index, if (rnd.nextBoolean()) 2f else -2f, 6f, 120f)
                         }
                     }
                     11 -> e.annotations(i).randomOrNull(rnd)?.let { e.deleteAnnotation(i, it.index) }
