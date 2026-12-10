@@ -16,6 +16,10 @@ android {
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
         versionName = System.getenv("VERSION_NAME") ?: "dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // GWP-ASan (verificador de memória do Android, por amostragem): ligado nos testes do CI
+        // (debug e o teste de uso, -Ppedefe.gwpAsan=true) para pegar erro de memória nativa com a
+        // pilha de quem alocou e liberou. No APK de quem usa fica o padrão do sistema.
+        manifestPlaceholders["gwpAsanMode"] = if (project.findProperty("pedefe.gwpAsan") == "true") "always" else "default"
     }
 
     // Chave de release: fica só nos segredos do GitHub (o repositório é público).
@@ -36,6 +40,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            manifestPlaceholders["gwpAsanMode"] = "always"
+        }
         release {
             // R8: tira código não usado das bibliotecas e otimiza o resto (APK menor, app mais rápido).
             isMinifyEnabled = true

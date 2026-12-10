@@ -18,13 +18,19 @@ import androidx.lifecycle.viewModelScope
 import com.johankrs.pdfg.PdfgApp
 import com.johankrs.pdfg.data.AppStore
 import com.johankrs.pdfg.data.DocFiles
+import com.johankrs.pdfg.pdf.AnnotLook
+import com.johankrs.pdfg.pdf.LookKind
+import com.johankrs.pdfg.pdf.AnnotShape
 import com.johankrs.pdfg.pdf.ArrowStyle
+import com.johankrs.pdfg.pdf.EditMode
 import com.johankrs.pdfg.pdf.MarkupKind
 import com.johankrs.pdfg.pdf.PageGeom
 import com.johankrs.pdfg.pdf.PdfEngine
 import com.johankrs.pdfg.pdf.PtF
 import com.johankrs.pdfg.pdf.QuadF
 import com.johankrs.pdfg.pdf.RectF
+import com.johankrs.pdfg.pdf.SelImages
+import com.johankrs.pdfg.pdf.SelInfo
 import com.johankrs.pdfg.pdf.ShapeKind
 import com.johankrs.pdfg.pdf.ShapeStyle
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +75,9 @@ val STROKE_WIDTHS = listOf(1f, 2f, 4.5f)
 /** Marca-texto livre: largura (pontos do PDF) e opacidade. */
 const val FREE_HIGHLIGHT_WIDTH = 12f
 const val FREE_HIGHLIGHT_OPACITY = 0.4f
+/** Limites do –/+ da letra na caixa de texto (pontos numa página A4). */
+const val MIN_TEXT_PT = 6f
+const val MAX_TEXT_PT = 120f
 
 /** Raio do círculo dos números: pequeno, médio, grande (pontos do PDF). */
 val NUMBER_RADII = listOf(8f, 11f, 15f)
@@ -86,7 +95,27 @@ fun sequenceLabel(n: Int, letters: Boolean): String {
     return sb.reverse().toString()
 }
 
-data class Selection(val page: Int, val index: Int, val bounds: RectF)
+/**
+ * Anotação selecionada. [mode] diz o que dá para fazer (arrastar, cantos, pontas),
+ * [ends] são as pontas de linhas e setas retas e [shapes] o traço, para pegar o item com o dedo.
+ */
+data class Selection(
+    val page: Int,
+    val index: Int,
+    val bounds: RectF,
+    val mode: EditMode = EditMode.NONE,
+    val ends: Pair<PtF, PtF>? = null,
+    val shapes: List<AnnotShape> = emptyList(),
+    val look: AnnotLook? = null,
+    /** Seleção por área: os índices de todos os itens (vazio = um item só). */
+    val members: List<Int> = emptyList(),
+) {
+    val isMulti get() = members.size > 1
+    /** Caixa de texto: além dos cantos, tem as bolinhas dos lados (largura). */
+    val isText get() = !isMulti && look?.kind == LookKind.TEXT
+}
+
+private fun SelInfo.toSelection(page: Int) = Selection(page, index, bounds, mode, ends, shapes, look, members)
 data class SearchHit(val page: Int, val quads: List<QuadF>, val snippet: String = "")
 
 sealed interface LoadState {
@@ -156,7 +185,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     /** Próximo número a colocar (continua a contagem da página ao escolher a ferramenta). */
     var nextNumber by mutableIntStateOf(1)
     private var lastNumberPage = -1
-    /** Negrito/itálico padrão da próxima caixa de texto (botões N e I do dock). */
+    /** Negrito/itálico da próxima caixa de texto (o último escolhido na caixa de texto). */
     var textBold by mutableStateOf(false)
     var textItalic by mutableStateOf(false)
     var selection by mutableStateOf<Selection?>(null)
@@ -452,7 +481,7 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             }
             e.addMarkup(page, kind, quads, color)
         }
-        clearPreview()
+        // A prévia some quando a página redesenhada chega (a tela cuida disso): sem piscar.
     }
 
     fun commitInk(page: Int, stroke: List<PtF>) {
@@ -498,12 +527,100 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         edit(page, "inserir o texto") { it.addText(page, rect, text, size, color, bold, italic) }
     }
 
+    /**
+     * Seleciona o que está sob o dedo: precisa tocar o traço de verdade (com a folga [slop],
+     * em pontos da página), não o retângulo em volta de uma curva.
+     */
     fun selectAt(page: Int, p: PtF, slop: Float) {
         val e = engine ?: return
         viewModelScope.launch {
-            val list = runCatching { e.annotations(page) }.getOrDefault(emptyList())
-            val hit = list.filter { it.bounds.contains(p, slop) }.minByOrNull { it.bounds.area }
-            selection = hit?.let { Selection(page, it.index, it.bounds) }
+            val hit = runCatching { e.hitTest(page, p, slop) }.getOrNull()
+            selection = hit?.toSelection(page)
+            if (hit != null && hit.mode != EditMode.NONE && !AppStore.settings.moveHintShown) {
+                AppStore.updateSettings { it.copy(moveHintShown = true) }
+                messages.trySend("Dica: arraste o item para mover. As bolinhas mudam o tamanho ou as pontas.")
+            }
+        }
+    }
+
+    /**
+     * Seleção por área: tudo que o retângulo [r] (pontos da página) toca. Um item só vira a
+     * seleção normal; vários andam juntos ou saem juntos.
+     */
+    fun selectArea(page: Int, r: RectF) {
+        val e = engine ?: return
+        viewModelScope.launch {
+            val hit = runCatching { e.selectArea(page, r) }.getOrNull()
+            selection = hit?.toSelection(page)
+            val n = hit?.members?.size ?: 0
+            when {
+                hit == null -> messages.trySend("Nenhuma anotação nessa área.")
+                n > 1 && hit.mode == EditMode.NONE ->
+                    messages.trySend("$n marcações selecionadas. Marcações presas ao texto só podem ser apagadas.")
+                n > 1 -> messages.trySend("$n itens selecionados: arraste para mover juntos ou toque em Apagar.")
+            }
+        }
+    }
+
+    /** Arrasta a seleção por [dx], [dy] pontos da página. */
+    fun moveSelection(dx: Float, dy: Float) =
+        editSelection("mover") { e, s -> e.moveAnnotation(s.page, s.index, dx, dy, s.members) }
+
+    /** Redimensiona a seleção para ocupar [to]. */
+    fun resizeSelection(to: RectF) =
+        editSelection("mudar o tamanho") { e, s -> e.resizeAnnotation(s.page, s.index, s.bounds, to) }
+
+    /** Caixa de texto selecionada com nova largura: o texto quebra de novo, a letra fica igual. */
+    fun reflowSelection(x0: Float, x1: Float) =
+        editSelection("mudar a largura do texto") { e, s -> e.reflowText(s.page, s.index, x0, x1) }
+
+    /**
+     * Letra da caixa de texto selecionada um pouco maior ([up]) ou menor: 2 pontos de cada
+     * vez numa página A4 (proporcional em páginas maiores, como os tamanhos P/M/G/GG).
+     */
+    fun stepSelectionTextSize(up: Boolean) {
+        val s = selection?.takeIf { it.isText } ?: return
+        val k = textScaleFor(pages.getOrNull(s.page)?.w ?: 595f)
+        editSelection("mudar o tamanho da letra") { e, sel ->
+            e.stepTextSize(sel.page, sel.index, if (up) 2f * k else -2f * k, MIN_TEXT_PT * k, MAX_TEXT_PT * k)
+        }
+    }
+
+    /** Novas pontas da linha/seta selecionada. */
+    fun setSelectionEnds(a: PtF, b: PtF) =
+        editSelection("mover a ponta") { e, s -> e.setLineEnds(s.page, s.index, a, b) }
+
+    private fun editSelection(what: String, block: suspend (PdfEngine, Selection) -> Unit) {
+        val s = selection ?: return
+        val e = engine ?: return
+        viewModelScope.launch {
+            try {
+                block(e, s)
+                dirty = true
+                invalidatePage(s.page)
+                // Continua selecionado, no lugar novo.
+                val now = e.selectionInfo(s.page, s.index, s.members)?.toSelection(s.page)
+                if (selection?.let { it.page == s.page && it.index == s.index } == true) selection = now
+            } catch (t: Throwable) {
+                Log.e(tag, "Falha: $what", t)
+                CrashLog.noteError("$what (pág. ${s.page + 1})", t)
+                messages.trySend("Não foi possível $what.")
+                selection = null
+            }
+            refreshHistory()
+        }
+    }
+
+    /** Imagens para a prévia do arraste (o item e o pedaço da página sem ele). */
+    suspend fun selectionImages(s: Selection, pxPerPoint: Float): SelImages? {
+        val e = engine ?: return null
+        return try {
+            e.renderSelection(s.page, s.index, pxPerPoint, s.members)
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Log.e(tag, "selectionImages", t)
+            null
         }
     }
 
@@ -512,7 +629,8 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteSelection() {
         val s = selection ?: return
         selection = null
-        edit(s.page, "apagar") { it.deleteAnnotation(s.page, s.index) }
+        edit(s.page, "apagar") { it.deleteAnnotation(s.page, s.index, s.members) }
+        if (s.isMulti) messages.trySend("${s.members.size} itens apagados.")
     }
 
     fun insertBlankPage(after: Int) {

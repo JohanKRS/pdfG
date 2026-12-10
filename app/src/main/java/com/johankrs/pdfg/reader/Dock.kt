@@ -51,13 +51,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.johankrs.pdfg.data.AppStore
-import com.johankrs.pdfg.ui.AppFont
 import com.johankrs.pdfg.ui.Pd
 import com.johankrs.pdfg.ui.toColor
 
@@ -86,8 +82,8 @@ fun Tool.icon(): ImageVector = when (this) {
 fun Dock(vm: ReaderViewModel, modifier: Modifier = Modifier) {
     val c = Pd.c
     BoxWithConstraints(modifier.fillMaxHeight()) {
-        // Uma coluna mede 13,75 botões + cores, divisórias, espaços e margens (~130 dp).
-        val fit = ((maxHeight - 136.dp) / 13.75f).coerceAtMost(40.dp)
+        // Uma coluna mede 13 botões + cores, divisórias, espaços e margens (~130 dp).
+        val fit = ((maxHeight - 136.dp) / 13f).coerceAtMost(40.dp)
         val twoColumns = fit < 30.dp
         val btn = if (twoColumns) 36.dp else fit
         val shape = Modifier.fillMaxHeight().clip(RoundedCornerShape(18.dp)).background(c.surface)
@@ -131,8 +127,8 @@ private fun DockColumn(content: @Composable () -> Unit) {
 fun BottomToolbar(vm: ReaderViewModel, modifier: Modifier = Modifier) {
     val c = Pd.c
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        // Uma linha mede 15 botões + cores, divisórias, espaços e margens (~170 dp).
-        val btn = ((maxWidth - 172.dp) / 15f).coerceIn(32.dp, 40.dp)
+        // Uma linha mede 13 botões + cores, divisórias, espaços e margens (~170 dp).
+        val btn = ((maxWidth - 172.dp) / 13f).coerceIn(32.dp, 40.dp)
         Row(
             Modifier
                 .fillMaxWidth()
@@ -170,14 +166,8 @@ private fun ToolsTop(vm: ReaderViewModel, horizontal: Boolean, btn: Dp) {
     OptionTool(vm, Tool.UNDERLINE, btn, horizontal)
     DockTool(vm, Tool.STRIKE, btn)
     DockDivider(horizontal)
+    // Negrito e itálico ficam na própria caixa de texto (pedido da Gisa: sem botões repetidos).
     DockTool(vm, Tool.TEXT, btn)
-    // Negrito e itálico lado a lado (na vertical, numa linha mais baixa).
-    val letterW = if (horizontal) btn else 22.dp
-    val letterH = if (horizontal) btn else btn * 0.75f
-    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        DockLetter("N", "Negrito", vm.textBold, letterW, letterH, bold = true) { vm.textBold = !vm.textBold }
-        DockLetter("I", "Itálico", vm.textItalic, letterW, letterH, italic = true) { vm.textItalic = !vm.textItalic }
-    }
 }
 
 /** Seta, formas, números em sequência, apagar, desfazer e refazer. */
@@ -217,29 +207,6 @@ private fun DockButton(
         Icon(
             icon, description, tint = if (active) c.onPrimary else tint ?: c.text,
             modifier = iconModifier.size((size * 0.55f).coerceIn(17.dp, 22.dp)),
-        )
-    }
-}
-
-@Composable
-private fun DockLetter(
-    letter: String, description: String, active: Boolean, width: Dp, height: Dp,
-    bold: Boolean = false, italic: Boolean = false, onClick: () -> Unit,
-) {
-    val c = Pd.c
-    Box(
-        Modifier.size(width, height).clip(RoundedCornerShape(10.dp))
-            .background(if (active) c.primary else Color.Transparent)
-            .clickable(onClickLabel = description, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            letter,
-            color = if (active) c.onPrimary else c.text,
-            fontFamily = AppFont,
-            fontWeight = if (bold) FontWeight.ExtraBold else FontWeight.Bold,
-            fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-            fontSize = if (height < 36.dp) 16.sp else 18.sp,
         )
     }
 }

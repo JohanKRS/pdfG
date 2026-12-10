@@ -80,7 +80,8 @@ data class Settings(
     val penColors: List<Long> = listOf(0xFF212121, 0xFFE53935, 0xFF1E88E5, 0xFF43A047, 0xFF8E24AA),
     val autosaveEnabled: Boolean = true,
     val autosaveMinutes: Int = 3,
-    val keepScreenOn: Boolean = true,
+    /** Tela acesa no leitor: 0 = segue o sistema; 10/15/20 = minutos sem tocar até apagar. */
+    val screenOnMinutes: Int = 0,
     /** "dark" (D3 Contraste), "light" (Selva claro) ou "system". */
     val themeMode: String = "system",
     /** Se ligado, só a caneta (stylus) desenha; o dedo continua rolando a página. */
@@ -108,6 +109,8 @@ data class Settings(
     val textSizeIndex: Int = 1,
     /** A dica "segure o botão para ver as variações" já apareceu. */
     val toolOptionsHintShown: Boolean = false,
+    /** A dica "arraste o item para mover" já apareceu. */
+    val moveHintShown: Boolean = false,
 )
 
 @Serializable

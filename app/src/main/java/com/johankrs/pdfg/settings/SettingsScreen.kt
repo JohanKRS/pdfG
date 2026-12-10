@@ -148,11 +148,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
 
                 val autosave: @Composable () -> Unit = { AutosaveCard(s) }
-                val screen: @Composable () -> Unit = {
-                    SwitchCard("Tela sempre ligada", "Não apaga enquanto um PDF estiver aberto.", s.keepScreenOn) { v ->
-                        AppStore.updateSettings { it.copy(keepScreenOn = v) }
-                    }
-                }
+                val screen: @Composable () -> Unit = { ScreenOnCard(s) }
                 val stylus: @Composable () -> Unit = {
                     SwitchCard("Desenhar só com a caneta", "O dedo continua rolando a página; só a caneta desenha e marca.", s.stylusOnly) { v ->
                         AppStore.updateSettings { it.copy(stylusOnly = v) }
@@ -245,6 +241,22 @@ private fun AutosaveCard(s: Settings) {
                     "$m min", selected = s.autosaveMinutes == m, enabled = s.autosaveEnabled,
                     onClick = { AppStore.updateSettings { it.copy(autosaveMinutes = m) } },
                 )
+            }
+        }
+    }
+}
+
+/** Quanto tempo a tela fica acesa no leitor sem tocar nela (ou o tempo do próprio Android). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ScreenOnCard(s: Settings) {
+    PdCard(Modifier.fillMaxWidth().fillMaxHeight()) {
+        PdCardHeader("Tela acesa")
+        PdMuted("Com um PDF aberto, quanto tempo a tela fica acesa sem você tocar nela.", Modifier.padding(top = 6.dp))
+        Spacer(Modifier.height(14.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0 to "Sistema", 10 to "10 min", 15 to "15 min", 20 to "20 min").forEach { (m, label) ->
+                PdChip(label, selected = s.screenOnMinutes == m, onClick = { AppStore.updateSettings { it.copy(screenOnMinutes = m) } })
             }
         }
     }

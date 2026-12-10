@@ -12,6 +12,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -78,16 +81,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -104,6 +110,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -115,12 +122,14 @@ import com.johankrs.pdfg.data.ShortcutAction
 import com.johankrs.pdfg.library.fmtInt
 import com.johankrs.pdfg.pdf.PtF
 import com.johankrs.pdfg.ui.Pd
+import com.johankrs.pdfg.ui.findActivity
 import com.johankrs.pdfg.ui.PdButton
 import com.johankrs.pdfg.ui.PdButtonStyle
 import com.johankrs.pdfg.ui.PdCircleButton
-import com.johankrs.pdfg.ui.findActivity
 import com.johankrs.pdfg.ui.pdFieldColors
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -131,7 +140,6 @@ fun Shortcut.matches(e: KeyEvent) =
 @OptIn(FlowPreview::class)
 @Composable
 fun ReaderScreen(vm: ReaderViewModel, onBack: () -> Unit, onOpenSettings: () -> Unit) {
-    val ctx = LocalContext.current
     val c = Pd.c
     val scope = rememberCoroutineScope()
     val data by AppStore.data.collectAsState()
@@ -166,13 +174,6 @@ fun ReaderScreen(vm: ReaderViewModel, onBack: () -> Unit, onOpenSettings: () -> 
     }
     BackHandler { if (panelOpen) closePanel() else goBack() }
 
-    // Tela sempre ligada enquanto o documento está aberto (se ativado).
-    DisposableEffect(settings.keepScreenOn) {
-        val window = ctx.findActivity()?.window
-        if (settings.keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-    }
 
     val currentPage by remember {
         derivedStateOf {
@@ -278,7 +279,22 @@ fun ReaderScreen(vm: ReaderViewModel, onBack: () -> Unit, onOpenSettings: () -> 
     val bookmarks = data.bookmarks[uriKey].orEmpty()
     val pageBookmarked = bookmarks.any { it.page == currentPage }
 
-    Column(Modifier.fillMaxSize().background(c.readerBackground).statusBarsPadding().navigationBarsPadding()) {
+    // Tela acesa: conta o tempo desde o último toque (lido só em KeepScreenOn, sem recompor a tela toda).
+    val lastTouch = remember { mutableLongStateOf(System.currentTimeMillis()) }
+    KeepScreenOn(settings.screenOnMinutes, lastTouch)
+
+    Column(
+        Modifier.fillMaxSize().background(c.readerBackground).statusBarsPadding().navigationBarsPadding()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        val now = System.currentTimeMillis()
+                        if (now - lastTouch.longValue > 5_000L) lastTouch.longValue = now
+                    }
+                }
+            },
+    ) {
         // ---------- Barra do topo (compacta: 54dp) ----------
         Row(
             Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 10.dp),
@@ -412,6 +428,8 @@ fun ReaderScreen(vm: ReaderViewModel, onBack: () -> Unit, onOpenSettings: () -> 
             onDismiss = { textRequest = null },
             onConfirm = { choice ->
                 textRequest = null
+                vm.textBold = choice.bold
+                vm.textItalic = choice.italic
                 vm.pages.getOrNull(page)?.let { geom ->
                     vm.addText(page, textRect(geom, pt, choice), choice.text, choice.size, choice.color, choice.bold, choice.italic)
                 }
@@ -716,6 +734,11 @@ private fun PagesArea(
 ) {
     val density = LocalDensity.current
     val zoomState = rememberUpdatedState(zoom)
+    val scope = rememberCoroutineScope()
+    // Página encaixada na altura pelo toque duplo (null = largura ou zoom livre).
+    var fitHeightPage by remember { mutableStateOf<Int?>(null) }
+    // Animação do toque duplo em andamento (a pinça cancela).
+    val zoomJob = remember { arrayOfNulls<Job>(1) }
     BoxWithConstraints(
         Modifier.fillMaxSize()
             // Gesto com dois dedos: zoom + rolagem (funciona com qualquer ferramenta ativa).
@@ -725,6 +748,7 @@ private fun PagesArea(
                     do {
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
                         if (ev.changes.count { it.pressed } >= 2) {
+                            zoomJob[0]?.cancel()
                             val z = ev.calculateZoom()
                             val pan = ev.calculatePan()
                             val cen = ev.calculateCentroid(useCurrent = true)
@@ -732,6 +756,7 @@ private fun PagesArea(
                             val nz = (old * z).coerceIn(0.5f, 5f)
                             val f = nz / old
                             if (f != 1f) {
+                                fitHeightPage = null
                                 onZoom(nz)
                                 listState.dispatchRawDelta((listState.firstVisibleItemScrollOffset + cen.y) * (f - 1f))
                                 hScroll.dispatchRawDelta((hScroll.value + cen.x) * (f - 1f))
@@ -751,6 +776,83 @@ private fun PagesArea(
         // Resolução de renderização: arredondada e limitada (memória sob controle em PDFs pesados).
         val renderW = ((settledW.coerceAtMost(2400f) / 64f).roundToInt() * 64).coerceAtLeast(64)
         val contentW = maxOf(viewportW, pageW + 2 * sidePad)
+        val viewportH = constraints.maxHeight.toFloat()
+        val baseW = viewportW - 2 * sidePad
+        val topPad = with(density) { 4.dp.toPx() }
+
+        /** Zoom em que a página [p] inteira cabe na altura da tela (com uma folga). */
+        fun heightZoom(p: Int): Float {
+            val g = vm.pages.getOrNull(p) ?: return 1f
+            val avail = viewportH - with(density) { 16.dp.toPx() }
+            return (avail * (g.w / g.h) / baseW).coerceIn(0.5f, 5f)
+        }
+
+        fun centerHorizontally(nz: Float) = scope.launch {
+            // Espera a página nova ser medida para saber até onde dá para rolar.
+            withFrameNanos {}; withFrameNanos {}
+            val w = (baseW * nz).coerceAtLeast(100f) + 2 * sidePad
+            hScroll.scrollTo(((w - viewportW) / 2f).roundToInt().coerceAtLeast(0))
+        }
+
+        val spacing = with(density) { 10.dp.toPx() }
+        fun widthAt(z: Float) = (baseW * z).coerceAtLeast(100f)
+        fun itemH(i: Int, z: Float) = vm.pages.getOrNull(i)?.let { it.h * widthAt(z) / it.w } ?: 0f
+
+        /** Pede à lista a posição em que a página [p] fica com o topo em [top] (px, a partir do topo da área). */
+        fun place(p: Int, top: Float, z: Float) {
+            var i = p
+            var off = topPad - top
+            // Topo abaixo do começo da tela: conta a partir das páginas de cima.
+            while (off < 0f && i > 0) {
+                i--
+                off += itemH(i, z) + spacing
+            }
+            listState.requestScrollToItem(i, off.roundToInt().coerceAtLeast(0))
+        }
+
+        // Toque duplo sem ferramenta: primeiro a página na largura da tela, depois a
+        // página tocada inteira na altura (só ela, não o documento todo), e assim alternando.
+        // A troca é animada: rápida, mas suave.
+        val onDoubleTap: (Int, Offset) -> Unit = { p, o ->
+            val info = listState.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull { it.index == p }
+            if (p in vm.pages.indices && item != null) {
+                val z0 = zoomState.value
+                val toHeight = fitHeightPage != p && kotlin.math.abs(z0 - 1f) < 0.02f
+                val z1 = if (toHeight) heightZoom(p) else 1f
+                val w0 = widthAt(z0)
+                val top0 = (item.offset - info.viewportStartOffset).toFloat()
+                // Na largura, o ponto tocado fica parado embaixo do dedo durante todo o zoom;
+                // na altura, a página desliza até ficar inteira no meio da tela.
+                fun topFor(z: Float, e: Float) =
+                    if (toHeight) top0 + ((viewportH - itemH(p, z1)) / 2f - top0) * e
+                    else top0 + o.y - o.y * widthAt(z) / w0
+                val h0 = hScroll.value.toFloat()
+                val h1 = ((widthAt(z1) + 2 * sidePad - viewportW) / 2f).coerceAtLeast(0f)
+                fitHeightPage = if (toHeight) p else null
+                zoomJob[0]?.cancel()
+                zoomJob[0] = scope.launch {
+                    Animatable(0f).animateTo(1f, tween(DOUBLE_TAP_ZOOM_MS, easing = FastOutSlowInEasing)) {
+                        val e = value
+                        val z = z0 + (z1 - z0) * e
+                        onZoom(z)
+                        place(p, topFor(z, e), z)
+                        hScroll.dispatchRawDelta(h0 + (h1 - h0) * e - hScroll.value)
+                    }
+                    // A largura final só vale depois de medida: acerta a rolagem lateral.
+                    withFrameNanos {}
+                    hScroll.scrollTo(h1.roundToInt())
+                }
+            }
+        }
+        // Girou a tela (ou abriu o painel ao lado) com a página encaixada na altura:
+        // encaixa de novo. Só a largura conta: o teclado subindo não mexe no zoom.
+        LaunchedEffect(viewportW) {
+            val p = fitHeightPage ?: return@LaunchedEffect
+            val nz = heightZoom(p)
+            onZoom(nz)
+            centerHorizontally(nz)
+        }
         Box(Modifier.fillMaxSize().horizontalScroll(hScroll)) {
             LazyColumn(
                 state = listState,
@@ -761,10 +863,36 @@ private fun PagesArea(
             ) {
                 itemsIndexed(vm.pages, key = { i, _ -> "${vm.globalVersion}:$i" }) { i, geom ->
                     Surface(shadowElevation = 3.dp, shape = RoundedCornerShape(4.dp)) {
-                        PageView(vm, i, geom, pageW, renderW, stylusOnly, onTextRequest)
+                        PageView(vm, i, geom, pageW, renderW, stylusOnly, onTextRequest, onDoubleTap)
                     }
                 }
             }
         }
+    }
+}
+
+/** Duração da animação do toque duplo (largura ⇄ altura). */
+private const val DOUBLE_TAP_ZOOM_MS = 280
+
+/**
+ * Com um PDF aberto, mantém a tela acesa por [minutes] minutos desde o último toque;
+ * depois disso (ou com 0, "Sistema"), quem decide é o tempo de tela do Android.
+ */
+@Composable
+private fun KeepScreenOn(minutes: Int, lastTouch: MutableLongState) {
+    val window = LocalContext.current.findActivity()?.window
+    val touched = lastTouch.longValue
+    LaunchedEffect(minutes, touched, window) {
+        if (window == null) return@LaunchedEffect
+        if (minutes <= 0) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            return@LaunchedEffect
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        delay(minutes * 60_000L)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+    DisposableEffect(window) {
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
 }

@@ -5,10 +5,13 @@ Teste de uso do APK de release (otimizado pelo R8) no emulador, com capturas de 
 1. Gera PDFs de exemplo com conteúdo de estudo da PRF (e anotações) usando PyMuPDF.
 2. Instala o APK e abre os PDFs como uma pessoa faria (intent VIEW), navegando
    pelo leitor, pela busca, pela biblioteca e pelos ajustes.
-3. Tira capturas em tablet deitado, tablet em pé e celular, nos temas escuro e claro.
+3. Tira capturas de tela. Normalmente (CAPTURAS=rapido) o roteiro completo roda só no
+   tablet deitado escuro (o jeito da Gisa usar) e as outras telas só conferem o layout:
+   tablet em pé, celular e tema claro. Com CAPTURAS=completo, tudo em todas as telas e
+   nos dois temas (bem mais demorado; use ao mexer no visual).
 4. Falha (exit 1) se o app fechar com erro em qualquer momento: isso barra a release.
 
-Uso: capturas.py <apk> <pasta-de-saida>
+Uso: CAPTURAS=rapido|completo capturas.py <apk> <pasta-de-saida>
 """
 import os
 import re
@@ -30,6 +33,19 @@ SCREENS = [
     ("tablet-em-pe", (1600, 2560), 320),
     ("celular", (1080, 2400), 420),
 ]
+
+# O que cada tela faz além de abrir o leitor:
+# anotar (ferramentas, seleção, mover), busca, biblioteca, opcoes (segurar um PDF), ajustes.
+TUDO = {"anotar", "busca", "biblioteca", "opcoes", "ajustes"}
+if os.environ.get("CAPTURAS", "rapido") == "completo":
+    PLAN = [("yes", s, TUDO) for s in SCREENS] + [("no", s, {"busca", "biblioteca", "ajustes"}) for s in SCREENS]
+else:
+    PLAN = [
+        ("yes", SCREENS[0], TUDO),
+        ("yes", SCREENS[1], {"biblioteca"}),
+        ("yes", SCREENS[2], set()),
+        ("no", SCREENS[0], {"biblioteca"}),
+    ]
 
 warnings = []
 
@@ -323,12 +339,47 @@ def check_alive(step):
         log("=== O APP FECHOU COM ERRO ===")
         log(crash[-6000:])
         # O que o app e o sistema estavam fazendo logo antes (ajuda nos travamentos nativos).
-        main = adb("logcat", "-d", "-b", "main,system", "-t", "250")
+        # Verificador de memória (malloc debug): quem liberou/estragou a memória.
+        md = adb("logcat", "-d", "-b", "main", "-s", "malloc_debug:*", "DEBUG:*", "libc:*")
+        if md.strip():
+            log("=== malloc_debug / DEBUG ===")
+            log(md[-30000:])
+        main = adb("logcat", "-d", "-b", "main,system", "-t", "400")
         log("=== logcat (últimas linhas) ===")
-        log(main[-20000:])
+        log("\n".join(l for l in main.splitlines() if "InputReader" not in l)[-20000:])
         with open("crash.txt", "w") as f:
             f.write(crash[-6000:])
         raise SystemExit(f"O app fechou com erro durante: {step}")
+
+
+def slide_pick(out_dir, tag, button, option):
+    """Segurar o botão, deslizar até a opção sem soltar e soltar em cima: escolhe e fecha (0.7.1)."""
+    bx1, by1, bx2, by2 = bounds(button)
+    x, y = (bx1 + bx2) // 2, (by1 + by2) // 2
+    out = sh(f"input motionevent DOWN {x} {y}")
+    if "Usage" in out or "Error" in out:
+        log(f"{tag}: este Android não tem 'input motionevent'; pulando o deslizar até a opção")
+        return
+    time.sleep(1.0)
+    target = wait_for(text(option), 5)
+    if target is None:
+        sh(f"input motionevent UP {x} {y}")
+        warn(f"{tag}: segurar o botão não abriu as variações (deslizar até a opção)")
+        back()
+        return
+    tx1, ty1, tx2, ty2 = bounds(target)
+    tx, ty = (tx1 + tx2) // 2, (ty1 + ty2) // 2
+    for f in (0.3, 0.6, 0.9, 1.0):
+        sh(f"input motionevent MOVE {int(x + (tx - x) * f)} {int(y + (ty - y) * f)}")
+    shot(out_dir, f"{tag}-1b2-deslizando-ate-opcao")
+    sh(f"input motionevent UP {tx} {ty}")
+    time.sleep(1.0)
+    check_alive(f"{tag}: soltar em cima da opção")
+    if find(text(option)) is not None:
+        warn(f"{tag}: soltar em cima de '{option}' não fechou o menu")
+        back()
+    else:
+        log(f"{tag}: deslizar e soltar em '{option}' escolheu e fechou o menu")
 
 
 def annotate_page(out_dir, tag, k):
@@ -366,6 +417,7 @@ def annotate_page(out_dir, tag, k):
     sh(f"input swipe {x1} {y1} {x2} {y2} 700")
     time.sleep(1.2)
     check_alive(f"{tag}: desenhar a seta")
+    slide_pick(out_dir, tag, arrow, "Seta pontuda")
 
     num = find(desc("Números"))
     if num is None:
@@ -388,6 +440,77 @@ def annotate_page(out_dir, tag, k):
     time.sleep(1.5)
     shot(out_dir, f"{tag}-1d-anotacoes")
 
+    # Selecionar tocando o traço, arrastar e mover a ponta da seta (0.7.0).
+    if tap_if(desc("Selecionar"), "a ferramenta de seleção"):
+        time.sleep(0.8)
+        mx, my = at(0.27, 0.26 + 0.12 * k)
+        sh(f"input tap {mx} {my}")
+        time.sleep(1.5)
+        if wait_for(text("Apagar"), 4) is None:
+            warn(f"{tag}: tocar na seta não a selecionou")
+        else:
+            shot(out_dir, f"{tag}-1g-seta-selecionada")
+            tx, ty = at(0.27, 0.36 + 0.12 * k)
+            sh(f"input swipe {mx} {my} {tx} {ty} 900")
+            time.sleep(2)
+            check_alive(f"{tag}: arrastar a seta")
+            shot(out_dir, f"{tag}-1h-seta-arrastada")
+            ex, ey = at(0.42, 0.32 + 0.12 * k)
+            fx, fy = at(0.50, 0.46 + 0.12 * k)
+            sh(f"input swipe {ex} {ey} {fx} {fy} 900")
+            time.sleep(2)
+            check_alive(f"{tag}: mover a ponta da seta")
+            shot(out_dir, f"{tag}-1i-ponta-movida")
+        # Número: o círculo e o número andam juntos.
+        nx, ny = at(0.55, 0.26 + 0.12 * k)
+        sh(f"input tap {nx} {ny}")
+        time.sleep(1.2)
+        if wait_for(text("Apagar"), 4) is None:
+            warn(f"{tag}: tocar no número não o selecionou")
+        else:
+            qx, qy = at(0.62, 0.40 + 0.12 * k)
+            sh(f"input swipe {nx} {ny} {qx} {qy} 900")
+            time.sleep(2)
+            check_alive(f"{tag}: arrastar o número")
+            shot(out_dir, f"{tag}-1j-numero-arrastado")
+        # Seleção por área (0.7.1): puxar um retângulo de um canto vazio pega a seta e os números.
+        sh("input keyevent KEYCODE_ESCAPE")
+        time.sleep(0.6)
+        ax, ay = at(0.04, 0.16 + 0.12 * k)
+        bx, by = at(0.80, 0.52 + 0.12 * k)
+        sh(f"input swipe {ax} {ay} {bx} {by} 900")
+        time.sleep(1.5)
+        check_alive(f"{tag}: seleção por área")
+        if wait_for(text("Apagar"), 4) is None:
+            warn(f"{tag}: a seleção por área não selecionou nada")
+        else:
+            shot(out_dir, f"{tag}-1m-selecao-por-area")
+            cx, cy = at(0.45, 0.40 + 0.12 * k)
+            dx, dy = at(0.45, 0.50 + 0.12 * k)
+            sh(f"input swipe {cx} {cy} {dx} {dy} 900")
+            time.sleep(2)
+            check_alive(f"{tag}: arrastar o grupo")
+            shot(out_dir, f"{tag}-1n-grupo-arrastado")
+        tap_if(desc("Selecionar"), "desligar a seleção")
+        time.sleep(0.8)
+
+    # Toque duplo sem ferramenta (0.7.1): a página 1 inteira na altura da tela.
+    before = find(desc("Página 1"))
+    if before is not None:
+        x, y = at(0.5, 0.5)
+        sh(f"input tap {x} {y} & sleep 0.12; input tap {x} {y}; wait")
+        time.sleep(2)
+        check_alive(f"{tag}: toque duplo")
+        after = find(desc("Página 1"))
+        if after is not None and bounds(after) != bounds(before):
+            log(f"{tag}: toque duplo encaixou a página ({bounds(before)} -> {bounds(after)})")
+            shot(out_dir, f"{tag}-1o-toque-duplo-altura")
+            sh(f"input tap {x} {y} & sleep 0.12; input tap {x} {y}; wait")
+            time.sleep(2)
+            check_alive(f"{tag}: toque duplo de volta")
+        else:
+            log(f"{tag}: o toque duplo não chegou a tempo pelo adb (sem erro)")
+
     # Caixa de texto: o botão Inserir precisa acender ao digitar.
     if tap_if(desc("Texto"), "o botão de texto"):
         time.sleep(0.8)
@@ -396,15 +519,32 @@ def annotate_page(out_dir, tag, k):
         if wait_for(text("Inserir texto"), 5) is None:
             warn(f"{tag}: a caixa de texto não abriu")
         else:
-            shot(out_dir, f"{tag}-1e-texto-vazio")
+            shot(out_dir, f"{tag}-1k-texto-vazio")
             sh("input text Placa%sABC1D23")
             time.sleep(1)
             if keyboard_shown():
                 back()
-            shot(out_dir, f"{tag}-1f-texto-digitado")
+            shot(out_dir, f"{tag}-1l-texto-digitado")
             tap_if(text("Inserir"), "o botão Inserir")
             time.sleep(1.2)
             check_alive(f"{tag}: inserir texto")
+            # Caixa selecionada (0.7.3): alças nos lados e o –/+ da letra ao lado do Apagar.
+            if tap_if(desc("Selecionar"), "a ferramenta de seleção"):
+                time.sleep(0.8)
+                sx, sy = at(0.17, 0.64 + 0.08 * k)
+                sh(f"input tap {sx} {sy}")
+                time.sleep(1.5)
+                if wait_for(desc("Letra maior"), 4) is None:
+                    warn(f"{tag}: a caixa de texto selecionada não mostrou o –/+ da letra")
+                else:
+                    shot(out_dir, f"{tag}-1p-texto-selecionado")
+                    for _ in range(2):
+                        tap_if(desc("Letra maior"), "aumentar a letra")
+                        time.sleep(1.2)
+                    check_alive(f"{tag}: aumentar a letra")
+                    shot(out_dir, f"{tag}-1q-letra-maior")
+                tap_if(desc("Selecionar"), "desligar a seleção")
+                time.sleep(0.8)
 
 
 # ---------------------------------------------------------------- Roteiro
@@ -432,6 +572,12 @@ def main():
     log(sh(f"am start -W -n {ACTIVITY}"))
     time.sleep(4)
     check_alive("primeira abertura")
+    # Verificadores de memória: o malloc debug aparece como biblioteca carregada no processo;
+    # o GWP-ASan vem do manifesto deste APK de teste (gwpAsanMode="always").
+    pid = sh(f"pidof {PKG}").strip()
+    maps = sh(f"cat /proc/{pid}/maps") if pid else ""
+    log("malloc debug: " + ("ATIVO" if "libc_malloc_debug" in maps else "inativo") +
+        " | GWP-ASan: " + ("ATIVO" if "GWP-ASan" in maps or "gwp_asan" in maps else "não visto nos mapas"))
     sh(f"am force-stop {PKG}")
     push_docs(tmp, docs)
 
@@ -445,11 +591,12 @@ def main():
         back()
 
     bookmarked = False
+    log(f"Roteiro: {os.environ.get('CAPTURAS', 'rapido')} ({len(PLAN)} telas)")
     try:
-        for theme in ["yes", "no"]:
-            sh(f"cmd uimode night {theme}")
-            theme_name = "escuro" if theme == "yes" else "claro"
-            for k, (screen, want, dpi) in enumerate(SCREENS):
+        for theme, (screen, want, dpi), steps in PLAN:
+                k = [s[0] for s in SCREENS].index(screen)
+                sh(f"cmd uimode night {theme}")
+                theme_name = "escuro" if theme == "yes" else "claro"
                 tag = f"{screen}-{theme_name}"
                 set_screen(tag, want, dpi)
 
@@ -462,10 +609,10 @@ def main():
                     time.sleep(1)
                 check_alive(f"{tag}: abrir o PDF")
                 shot(out_dir, f"{tag}-1-leitor")
-                if theme == "yes":
+                if "anotar" in steps:
                     annotate_page(out_dir, tag, k)
 
-                if tap_if(desc("Procurar"), "o botão de busca"):
+                if "busca" in steps and tap_if(desc("Procurar"), "o botão de busca"):
                     time.sleep(1.2)
                     field = find(cls("android.widget.EditText"))
                     if field is not None:
@@ -478,8 +625,9 @@ def main():
                             back()
                     else:
                         warn(f"{tag}: campo de busca não encontrado")
-                check_alive(f"{tag}: buscar")
-                shot(out_dir, f"{tag}-2-busca")
+                if "busca" in steps:
+                    check_alive(f"{tag}: buscar")
+                    shot(out_dir, f"{tag}-2-busca")
 
                 for _ in range(3):
                     if find(label("Abrir PDF")) is not None:
@@ -489,8 +637,9 @@ def main():
                     warn(f"{tag}: não voltou para a biblioteca")
                 time.sleep(3)
                 check_alive(f"{tag}: voltar para a biblioteca")
-                shot(out_dir, f"{tag}-3-biblioteca")
-                if theme == "yes":
+                if "biblioteca" in steps:
+                    shot(out_dir, f"{tag}-3-biblioteca")
+                if "opcoes" in steps:
                     row = find(text("Fiscalização de cargas"))
                     if row is not None:
                         long_press(row)
@@ -502,7 +651,7 @@ def main():
                             back()
                             time.sleep(0.8)
 
-                if tap_if(text("Ajustes"), "a aba Ajustes"):
+                if "ajustes" in steps and tap_if(text("Ajustes"), "a aba Ajustes"):
                     time.sleep(2)
                     check_alive(f"{tag}: abrir os ajustes")
                     shot(out_dir, f"{tag}-4-ajustes")

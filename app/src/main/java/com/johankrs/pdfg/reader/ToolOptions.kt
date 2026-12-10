@@ -1,11 +1,12 @@
 package com.johankrs.pdfg.reader
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,19 +27,35 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -52,33 +69,125 @@ import com.johankrs.pdfg.ui.AppFont
 import com.johankrs.pdfg.ui.Pd
 
 /**
+ * Segurar o botão e deslizar até uma opção do menu de variações: soltar em cima
+ * dela escolhe e fecha o menu. O menu abre numa janela à parte, mas o dedo continua
+ * sendo do botão; por isso as opções guardam onde estão na tela e o botão confere.
+ */
+internal class DragPick {
+    private class Target(val coords: () -> LayoutCoordinates?, val view: android.view.View, val action: () -> Unit)
+    private val targets = mutableStateMapOf<Any, Target>()
+    /** A opção embaixo do dedo agora (fica destacada). */
+    var hovered by mutableStateOf<Any?>(null)
+
+    fun register(key: Any, coords: () -> LayoutCoordinates?, view: android.view.View, action: () -> Unit) {
+        targets[key] = Target(coords, view, action)
+    }
+
+    fun unregister(key: Any) {
+        targets.remove(key)
+        if (hovered == key) hovered = null
+    }
+
+    /** A opção no ponto [screen] (pixels da tela), se houver. */
+    fun at(screen: Offset): Any? = targets.entries.firstOrNull { (_, t) ->
+        val c = t.coords()?.takeIf { it.isAttached } ?: return@firstOrNull false
+        val loc = IntArray(2).also { t.view.getLocationOnScreen(it) }
+        c.boundsInWindow().translate(Offset(loc[0].toFloat(), loc[1].toFloat())).contains(screen)
+    }?.key
+
+    fun fire(key: Any) = targets[key]?.action?.invoke()
+}
+
+internal val LocalDragPick = compositionLocalOf<DragPick?> { null }
+
+/** Registra o item como opção que pode ser escolhida soltando o dedo em cima. */
+@Composable
+private fun Modifier.dragPickable(key: Any, onPick: () -> Unit): Modifier {
+    val pick = LocalDragPick.current ?: return this
+    val view = LocalView.current
+    val action by rememberUpdatedState(onPick)
+    val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    DisposableEffect(pick) {
+        pick.register(key, { holder[0] }, view) { action() }
+        onDispose { pick.unregister(key) }
+    }
+    return this.onGloballyPositioned { holder[0] = it }
+}
+
+/**
  * Botão do dock com variações: um toque escolhe a ferramenta com a última
  * variação usada; segurar abre o menu com as outras (tipo de seta, estilo da
- * forma, espessura, tamanho dos números…). O triângulo no canto avisa que há
- * variações, como nos editores de captura de tela.
+ * forma, espessura, tamanho dos números…). Segurando, dá para deslizar até a
+ * opção e soltar em cima dela. O triângulo no canto avisa que há variações.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun OptionTool(vm: ReaderViewModel, t: Tool, btn: Dp, horizontal: Boolean) {
     val c = Pd.c
     var open by remember { mutableStateOf(false) }
+    var pressed by remember { mutableStateOf(false) }
     val active = vm.tool == t
     val fg = if (active) c.onPrimary else c.text
+    val pick = remember { DragPick() }
+    val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
+    val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Box {
         Box(
             Modifier.size(btn).clip(RoundedCornerShape(12.dp))
-                .background(if (active) c.primary else Color.Transparent)
-                .combinedClickable(
-                    onClickLabel = t.label,
-                    onLongClickLabel = "Variações",
-                    // O próprio combinedClickable já vibra ao segurar.
-                    onLongClick = {
-                        vm.pickTool(t)
-                        open = true
-                    },
-                    onClick = { vm.tapTool(t) },
-                )
-                .semantics { contentDescription = t.label; role = Role.Button },
+                .background(if (active) c.primary else if (pressed) c.raised else Color.Transparent)
+                .onGloballyPositioned { holder[0] = it }
+                .pointerInput(t) {
+                    fun toScreen(local: Offset): Offset {
+                        val w = holder[0]?.takeIf { it.isAttached }?.localToWindow(local) ?: return local
+                        val loc = IntArray(2).also { view.getLocationOnScreen(it) }
+                        return Offset(w.x + loc[0], w.y + loc[1])
+                    }
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        pressed = true
+                        try {
+                            // Até o tempo do toque longo: soltar = toque; sair do botão ou rolar = nada.
+                            var up: PointerInputChange? = null
+                            val quick = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                                up = waitForUpOrCancellation()
+                                true
+                            }
+                            if (quick == true) {
+                                up?.let { it.consume(); vm.tapTool(t) }
+                                return@awaitEachGesture
+                            }
+                            // Segurou: abre as variações. Soltar em cima de uma opção escolhe e fecha;
+                            // soltar no próprio botão (ou fora das opções) deixa o menu aberto.
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            vm.pickTool(t)
+                            open = true
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                ch.consume()
+                                val k = pick.at(toScreen(ch.position))
+                                if (!ch.pressed) {
+                                    pick.hovered = null
+                                    if (k != null) pick.fire(k)
+                                    break
+                                }
+                                if (k != pick.hovered) {
+                                    pick.hovered = k
+                                    if (k != null) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                        } finally {
+                            pick.hovered = null
+                            pressed = false
+                        }
+                    }
+                }
+                .semantics {
+                    contentDescription = t.label
+                    role = Role.Button
+                    onClick(t.label) { vm.tapTool(t); true }
+                    onLongClick("Variações") { vm.pickTool(t); open = true; true }
+                },
             contentAlignment = Alignment.Center,
         ) {
             ToolGlyph(vm, t, fg, active, (btn * 0.55f).coerceIn(17.dp, 22.dp))
@@ -95,7 +204,9 @@ internal fun OptionTool(vm: ReaderViewModel, t: Tool, btn: Dp, horizontal: Boole
             onDismissRequest = { open = false },
             // Na barra vertical o menu abre ao lado do botão; na de baixo, por cima.
             offset = if (horizontal) DpOffset(0.dp, 4.dp) else DpOffset(btn + 6.dp, -btn),
-        ) { ToolOptions(vm, t) { open = false } }
+        ) {
+            CompositionLocalProvider(LocalDragPick provides pick) { ToolOptions(vm, t) { open = false } }
+        }
     }
 }
 
@@ -244,8 +355,12 @@ private fun NumberOptions(vm: ReaderViewModel, close: () -> Unit) {
         }
         RoundIcon(Icons.Filled.Add, "Aumentar", enabled = true) { vm.nextNumber += 1 }
         Spacer(Modifier.width(4.dp))
+        val restartKey = remember { Any() }
+        val restartHover = LocalDragPick.current?.hovered == restartKey
         Row(
-            Modifier.clip(RoundedCornerShape(12.dp)).background(c.raised)
+            Modifier.clip(RoundedCornerShape(12.dp))
+                .dragPickable(restartKey) { vm.restartNumbering(); close() }
+                .background(if (restartHover) c.primary.copy(alpha = 0.22f) else c.raised)
                 .clickable(onClickLabel = "Recomeçar do 1") { vm.restartNumbering(); close() }
                 .padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -307,10 +422,14 @@ private fun OptionTile(
     preview: @Composable () -> Unit,
 ) {
     val c = Pd.c
+    val pick = LocalDragPick.current
+    val key = remember { Any() }
+    val hovered = pick != null && pick.hovered == key
     Column(
         Modifier.width(width).clip(RoundedCornerShape(12.dp))
-            .background(if (selected) c.raised else Color.Transparent)
-            .border(2.dp, if (selected) c.primary else Color.Transparent, RoundedCornerShape(12.dp))
+            .dragPickable(key, onClick)
+            .background(if (hovered) c.primary.copy(alpha = 0.22f) else if (selected) c.raised else Color.Transparent)
+            .border(2.dp, if (selected || hovered) c.primary else Color.Transparent, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

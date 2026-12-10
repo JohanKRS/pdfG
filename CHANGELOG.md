@@ -1,5 +1,134 @@
 # Changelog
 
+## [0.7.3] - 2026-12-08
+
+### Caixa de texto
+- Os botões de negrito e itálico saíram da barra de ferramentas: o estilo é escolhido
+  na própria janela da caixa de texto, e a próxima caixa já abre com o último estilo usado.
+- Acentos e cedilha aparecem no texto final. O acento das maiúsculas (É, Ã, Ô) era
+  cortado no topo da caixa; agora o texto desce um pouco e o acento aparece inteiro.
+  Também vale quando o teclado ou o texto colado manda a letra e o sinal separados.
+- Uma caixa em negrito (ou um número) não deixa mais as outras caixas da página em
+  negrito ou itálico: cada caixa guarda a sua própria fonte. Caixas antigas que já
+  ficaram assim continuam como estão.
+- Caixa de texto dinâmica: ao selecionar uma caixa de texto aparecem duas alças nas
+  laterais. Puxar uma delas muda a largura da caixa, o texto se reorganiza nas linhas
+  com a letra do mesmo tamanho e a altura acompanha. Os cantos continuam aumentando ou
+  diminuindo a letra junto com a caixa, sem deformar.
+- As quebras de linha que você digitou são mantidas; as outras são refeitas a cada
+  mudança de largura, também no negrito (que é mais largo).
+- Letra maior ou menor na hora: com a caixa de texto selecionada, ao lado do Apagar
+  aparece um controle – 16 + com o tamanho da letra. Em texto de uma linha só a caixa
+  acompanha a letra; em texto que quebra em linhas a largura fica e o texto se
+  reorganiza. Cada toque entra no desfazer.
+
+## [0.7.2] - 2026-12-08
+
+### Toque duplo animado
+- A troca entre "página na largura" e "página inteira na altura" agora é animada,
+  rápida e suave (menos de um terço de segundo), em vez de pular de uma vez.
+- Indo para a largura, o ponto tocado fica parado embaixo do dedo durante o zoom.
+  Indo para a altura, a página desliza até ficar inteira no meio da tela.
+- Começar uma pinça (dois dedos) durante a animação interrompe na hora.
+
+### Marca-texto sem somar a cor
+- Passar o marca-texto de novo num trecho já marcado não escurece mais a cor (antes
+  amarelo sobre amarelo virava laranja). Só o que ainda não estava marcado é marcado.
+- Com a mesma cor, o trecho novo se junta ao antigo numa faixa só por linha.
+- Com outra cor, a marcação antiga fica como está e a nova pega só o resto, sem
+  sobrepor as pontas.
+- Marcar de novo algo que já estava todo marcado não muda nada (nem entra no desfazer).
+- Linhas vazias no meio da seleção (entre uma tabela e um parágrafo, por exemplo) não
+  ganham mais aquela bolinha solta de marca-texto ou de sublinhado.
+
+## [0.7.1] - 2026-12-08
+
+### Mudar o tamanho sem deformar
+- Linhas, setas, quadrados, círculos e traços de caneta não esticam mais ao mudar o
+  tamanho ou puxar uma ponta: o item é desenhado de novo como na hora de criar, com a
+  mesma espessura de traço e a mesma ponta de seta.
+- Caixa de texto: o canto agora aumenta ou diminui a letra junto com a caixa (antes só
+  a caixa mudava e o texto voltava ao tamanho antigo ao soltar). A caixa muda de
+  tamanho por igual, sem achatar a letra.
+
+### Selecionar vários de uma vez
+- Com "Selecionar", arraste o dedo num espaço vazio da página: um retângulo aparece e
+  tudo que ele tocar fica selecionado (setas, formas, caneta, textos, números e
+  marcações de texto).
+- Arraste qualquer ponto dentro do contorno para mover tudo junto, ou toque em Apagar
+  para apagar tudo junto. Desfazer volta tudo de uma vez.
+- Marcações presas ao texto (marca-texto normal, sublinhado, riscado) entram na
+  seleção para apagar, mas ficam no lugar quando o grupo é movido.
+- Com "Selecionar", a página rola com dois dedos, como nas outras ferramentas.
+  Com "Só a caneta desenha" ligado, o dedo continua rolando e a caneta puxa o retângulo.
+
+### Variações num gesto só
+- Segure o botão de uma ferramenta (seta, formas, caneta, números…) e, sem soltar,
+  deslize o dedo ou a caneta até a opção: ela acende embaixo do dedo e, ao soltar em
+  cima, fica escolhida e o menu fecha.
+- Só segurar e soltar no botão continua como antes: o menu fica aberto para escolher
+  com um toque.
+
+### Toque duplo para encaixar a página
+- Sem nenhuma ferramenta escolhida, toque duas vezes na página: o primeiro toque duplo
+  encaixa a página na largura da tela; o seguinte mostra a página tocada inteira na
+  altura da tela (só essa página, não o documento todo). Depois alterna entre os dois.
+- Na largura, o ponto tocado fica embaixo do dedo. Encaixada na altura, a página
+  continua encaixada ao girar o tablet ou abrir o painel de busca.
+
+## [0.7.0] - 2026-12-08
+
+### Arrastar e mudar o tamanho do que você marcou
+- Com "Selecionar", toque no item e arraste para mover. Funciona com caneta,
+  marca-texto livre, setas, quadrados, círculos, caixas de texto, notas e números.
+- Bolinhas nos cantos mudam o tamanho (caneta, seta curva, quadrado, círculo, texto).
+- Em linhas e setas retas, as bolinhas ficam nas pontas: puxe uma ponta para mudar
+  a direção e o comprimento. A seta grossa e a pontuda refazem a ponta sozinhas.
+- O número em sequência anda junto com o círculo.
+- Enquanto arrasta, o item aparece no lugar novo e some do lugar antigo.
+- Texto em negrito ou itálico continua assim depois de mover ou mudar o tamanho.
+- Desfazer volta o item para onde estava.
+- Marcações presas ao texto (marca-texto normal, sublinhado, riscado) seguem só
+  podendo ser apagadas: elas acompanham as linhas do texto.
+
+### Correção do app fechando sozinho
+- Achada e corrigida a causa do "erro nativo" que fechava o app de vez em quando,
+  às vezes logo depois de salvar ou com o app em segundo plano. Ao gravar a cor de
+  preenchimento, o tracejado, o número em sequência ou as pontas da seta grossa, uma
+  função do MuPDF (a biblioteca de PDF) ficava com uma referência a menos e a mesma
+  memória acabava liberada duas vezes, estragando a memória do app. O pedefe não usa
+  mais essa função.
+- Novo teste automático de memória: a mesma versão do MuPDF, com um verificador de
+  memória, roda o motor de PDF do app em centenas de edições, desfazer e salvamentos
+  a cada versão. Esse teste reproduziu o erro e confirma a correção.
+
+### Correções
+- Marca-texto, sublinhado e riscado agora fazem uma faixa contínua em cada linha.
+  Em texto justificado (espaços largos entre as palavras) a marca saía "picotada".
+- Setas, linhas, formas e marcações não piscam mais ao soltar o dedo: o desenho fica
+  na tela até a página com a anotação aparecer.
+- O número em sequência fica no centro da bolinha (antes ficava um pouco acima;
+  o "1" também ficava torto para a esquerda). Vale para os números novos.
+
+### Tela acesa
+- Saiu a opção "Tela sempre ligada". No lugar, em Ajustes, "Tela acesa": Sistema
+  (o tempo normal do Android), 10, 15 ou 20 minutos sem tocar na tela.
+
+### Diagnóstico
+- Quando o app fecha por um erro nativo (Android 12 ou mais novo), o relatório de erro
+  agora traz onde o erro aconteceu (biblioteca e função). Isso ajuda a achar a causa
+  dos fechamentos raros logo depois de salvar.
+- Nos testes automáticos no emulador, os verificadores de memória do Android
+  (malloc debug e GWP-ASan) ficam ligados para o app.
+
+### Seleção precisa
+- Para selecionar, é preciso tocar no traço de verdade, e não no retângulo em volta.
+  Uma linha curva não "ocupa" mais a área toda ao redor dela, e um quadrado ou
+  círculo vazado se seleciona pela borda (dá para tocar no que está dentro dele).
+- Com a caneta (stylus) a folga é menor, para escolher com precisão.
+- Depois de selecionado, dá para arrastar o item pelo traço ou, em quadrados e
+  círculos, pelo meio. Itens pequenos podem ser pegos em qualquer ponto perto deles.
+
 ## [0.6.0] - 2026-12-08
 
 ### Segure o botão para ver as variações
